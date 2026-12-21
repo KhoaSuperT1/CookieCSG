@@ -1,12 +1,12 @@
 # CookieCSG
 
-[![Version 1.2](https://img.shields.io/badge/Version-1.2-0E8A16.svg)](pom.xml)
+[![Version 1.3](https://img.shields.io/badge/Version-1.3-0E8A16.svg)](pom.xml)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://adoptium.net/)
-[![Paper 1.21.4+](https://img.shields.io/badge/Paper-1.21.4%2B-blue.svg)](https://papermc.io/)
+[![Paper 1.21.4-26.4](https://img.shields.io/badge/Paper-1.21.4--26.4-blue.svg)](https://papermc.io/)
 [![Maven Build](https://img.shields.io/badge/Build-Maven%203.9%2B-C71A36.svg)](pom.xml)
-[![JUnit 5](https://img.shields.io/badge/Tests-JUnit%205%20%7C%2077%20Tests-25A162.svg)](src/test/java/com/cookie/csg/)
+[![JUnit 5](https://img.shields.io/badge/Tests-JUnit%205%20%7C%2091%20Tests-25A162.svg)](src/test/java/com/cookie/csg/)
 
-**CookieCSG** (`CookieCSG-1.2.jar`) is a Paper `1.21.4+` Java tactical weapon plugin supporting both **lightweight vanilla no-model gameplay (`mode: default`)** and a **premium 20 TPS 3D frame-animation engine (`mode: model`)**, complete with raycast recoil ballistics, optical ADS zoom with movement-speed compensation, multi-stage melee combos, bundled Vanilla LOD starter weapons (`p1911` & `bayonet`), and an in-game chest GUI editor.
+**CookieCSG** (`CookieCSG-1.3.jar`) is a Paper `1.21.4–26.4` Java tactical weapon plugin supporting both **lightweight vanilla no-model gameplay (`mode: default`)** and a **premium 20 TPS 3D frame-animation engine (`mode: model`)**, complete with reflection-based cross-version compatibility (`VersionCompat`), toggleable Core Shader RGB signaling with instant fallback (`/csg shader`), packet-smoothed visuals/recoil/ADS FOV ramping, bundled Vanilla LOD starter weapons (`p1911` & `bayonet`), and an in-game chest GUI editor.
 
 ---
 
@@ -14,8 +14,11 @@
 
 - **Dual Weapon Modes (`mode: default` vs `mode: model`):**
   - **`mode: default` (Vanilla / Simple Mode):** Pure combat weapon without `inspect`, without 3D frame animations, and without an `animation:` section in YAML. Right-click aiming uses pure FOV optical zoom (`AdsManager`), while shooting, recoil, reload timers, melee combos, and sounds work out of the box with zero custom resource pack required.
-  - **`mode: model` (Premium 3D Animated Mode):** Full 20 TPS tick-synchronized `deploy`, `fire`, `ads-in` / `ads-fire` / `ads-out`, `inspect`, `reload`, `reload-tactical`, and phased shotgun `intro` / `loop` / `end` shell animations via Paper `1.21.4` `ItemModel` + `CustomModelData` dispatch (`animation:` YAML section).
-- **Bundled Vanilla LOD Starter Pack (`Default/`):** CookieCSG `1.2` ships with two ready-to-use, arm-free Vanilla LOD starter weapons — **Colt M1911 (`p1911`)** (`PISTOL`, `22` LOD cubes, `220` frames, `128x128` texture, 2D hotbar icon) and **Bayonet (`bayonet`)** (`KNIFE`, `20` LOD cubes, `211` frames, `64x64` texture, 2D hotbar icon). Both configs load automatically into `plugins/CookieCSG/weapons/` on first boot, and their ItemsAdder pack assets auto-extract into `plugins/CookieCSG/default-pack/` (and `plugins/ItemsAdder/contents/cookie_csg/` if ItemsAdder is installed). Both are also included cleanly in this repository under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder).
+  - **`mode: model` (Premium 3D Animated Mode):** Full 20 TPS tick-synchronized `deploy`, `fire`, `ads-in` / `ads-fire` / `ads-out`, `inspect`, `reload`, `reload-tactical`, and phased shotgun `intro` / `loop` / `end` shell animations via Paper `1.21.4–26.4` `ItemModel` + `CustomModelData` dispatch (including optional `single-item-model: true` mode using one item definition per weapon).
+- **Cross-Version Compatibility (`VersionCompat`):** Zero compile-time NMS imports. Reflection-based DataComponent, `custom_model_data`, relative rotation packet, and hotbar slot packet updates with graceful fallback to Bukkit `ItemMeta` and `Player.setRotation`.
+- **Smoothness Pipeline (v1.3):** Packet-based visual frame updates (`smoothness.packet-visuals`), weighted multi-tick recoil & recovery (`smoothness.recoil-smoothing`), smoothstep 3–4 tick ADS FOV ramping with mid-ADS reversal continuity (`smoothness.ads-fov-ramp`), continuous auto-fire frame cycling, optimized shotgun tracer rays (`MAX_SHOTGUN_TRACER_RAYS = 3`, `TRACER_STEP_BLOCKS = 3.2`), and death/respawn state cleanup.
+- **Core Shader Toggle & Vanilla Fallback (`ShaderSignal`):** Encodes weapon state (`IDLE`, `FIRE`, `ADS_IN`, `ADS_OUT`, `DEPLOY`), `floorMod(gameTime, 256)`, and strength into RGB `custom_model_data` tint color on **MC `1.21.4–26.2`**. Players can toggle shaders instantly with `/csg shader <on|off|status>` for Iris/OptiFine/vanilla fallback, and servers on **MC `26.3+`** auto-disable shader signaling to safe vanilla passthrough.
+- **Bundled Vanilla LOD Starter Pack (`Default/`):** CookieCSG `1.3` ships with two ready-to-use, arm-free Vanilla LOD starter weapons — **Colt M1911 (`p1911`)** (`PISTOL`, `22` LOD cubes, `220` frames, `128x128` texture, 2D hotbar icon) and **Bayonet (`bayonet`)** (`KNIFE`, `20` LOD cubes, `211` frames, `64x64` texture, 2D hotbar icon). Both configs load automatically into `plugins/CookieCSG/weapons/` on first boot, and their ItemsAdder pack assets auto-extract into `plugins/CookieCSG/default-pack/` (and `plugins/ItemsAdder/contents/cookie_csg/` if ItemsAdder is installed). Both are also included cleanly in this repository under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder).
 - **Raycast Recoil & Ballistics (`RaycastRecoilEngine`):** Multi-pellet shotgun patterns, height-based headshot detection, sprint/airborne/fire-mode spread multipliers, dynamic consecutive-shot spray scaling, and relative camera recoil packets (`ClientboundPlayerPositionPacket` with `Player.setRotation` fallback).
 - **Universal ADS & Optical Zoom (`AdsManager`):** Supports both hold-to-ADS watchdog timing and toggle ADS, compensates client FOV reduction across zoom levels `1–5+` via `walkSpeed` + `Attribute.MOVEMENT_SPEED` modifiers, and supports optional scope overlays.
 - **Melee Combo & Heavy Mechanics (`MeleeEngine`):** Alternates `SLASH_1` and `SLASH_2` attacks inside an `1800ms` combo window, computes directional horizontal dot-product backstabs for knives, and executes shield-disabling (`100` ticks) heavy axe cleaves with knockback and slowness.
@@ -26,25 +29,26 @@
 
 ## Weapon Animation Showcase
 
-### Included Default Vanilla LOD Models (Bundled in `CookieCSG-1.2.jar`)
+### Included Default Vanilla LOD Models (Bundled in `CookieCSG-1.3.jar`)
 
-> **Included in Plugin:** Both **Colt M1911 (`p1911`)** and **Bayonet (`bayonet`)** below (arm-free Vanilla LOD 3D models, animations, sounds, 2D hotbar icons, and YAML configs under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder)) are **bundled directly inside `CookieCSG-1.2.jar`** and auto-extracted on first boot.
+> **Included in Plugin:** Both **Colt M1911 (`p1911`)** and **Bayonet (`bayonet`)** below (arm-free Vanilla LOD 3D models, animations, sounds, 2D hotbar icons, and YAML configs under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder)) are **bundled directly inside `CookieCSG-1.3.jar`** and auto-extracted on first boot.
 
 | Weapon | Mode | Category | Included Clips & Assets | Preview |
 | :--- | :---: | :---: | :--- | :---: |
-| **Colt M1911 (`p1911`)** | `model` | `PISTOL` | Deploy, Fire, ADS Zoom & Fire, Reload, Inspect + Hotbar Icon | ![Colt M1911](docs/media/p1911.gif) |
-| **Bayonet (`bayonet`)** | `model` | `KNIFE` | Deploy, Slash 1, Slash 2, Heavy Backstab, Inspect + Hotbar Icon | ![Bayonet](docs/media/bayonet.gif) |
+| **Colt M1911 (`p1911`)** | `model` | `PISTOL` | Deploy, Fire, ADS Zoom & Fire, Reload, Inspect + Hotbar Icon | ![Colt M1911](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/p1911.gif) |
+| **Bayonet (`bayonet`)** | `model` | `KNIFE` | Deploy, Slash 1, Slash 2, Heavy Backstab, Inspect + Hotbar Icon | ![Bayonet](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/bayonet.gif) |
 
 ### Optional Add-On 3D Weapon Packs (Not Bundled in Plugin JAR)
 
-> **Optional Add-On Packs:** The high-detail showcase weapons below are **external add-on 3D packs** and are **not** bundled inside `CookieCSG-1.2.jar`.
+> **Optional Add-On Packs:** The high-detail showcase weapons below are **external add-on 3D packs** and are **not** bundled inside `CookieCSG-1.3.jar`.
+> Full per-pack GIF galleries: [Pack 1 GIFs (18 weapons)](gif/gif-pack1.md) · [Pack 2 GIFs (16 weapons)](gif/gif-pack2.md) · [Pack 3 GIFs (16 weapons)](gif/gif-pack3.md)
 
 | Weapon | Category | Highlighted Animation Clips | Preview |
 | :--- | :---: | :--- | :---: |
-| **Tactical Axe** | `AXE` | Slash 1, Slash 2, Heavy Cleave, Inspect | ![Tactical Axe](docs/media/tactical_axe.gif) |
-| **Dark Star** | `KNIFE` | Slash 1, Slash 2, Heavy Backstab, Inspect | ![Dark Star](docs/media/dark_star.gif) |
-| **Balisong** | `KNIFE` | Slash 1, Slash 2, Heavy Attack, Inspect | ![Balisong](docs/media/balisong.gif) |
-| **AK-47** | `RIFLE` | Fire, ADS (Zoom & ADS Fire), Reload, Inspect | ![AK-47](docs/media/ak47.gif) |
+| **Tactical Axe** | `AXE` | Slash 1, Slash 2, Heavy Cleave, Inspect | ![Tactical Axe](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/tactical_axe.gif) |
+| **Dark Star** | `KNIFE` | Slash 1, Slash 2, Heavy Backstab, Inspect | ![Dark Star](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/dark_star.gif) |
+| **Balisong** | `KNIFE` | Slash 1, Slash 2, Heavy Attack, Inspect | ![Balisong](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/balisong.gif) |
+| **AK-47** | `RIFLE` | Fire, ADS (Zoom & ADS Fire), Reload, Inspect | ![AK-47](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/abd3c328791f858a77ec9ac540f82c11c9b41042/docs/media/ak47.gif) |
 
 ---
 
@@ -62,10 +66,11 @@ flowchart TD
     Cmd["command: CSGCommand"]
     Listener["listener: WeaponInteractionListener"]
     WM["manager: WeaponManager"]
-    Anim["engine: AnimationEngine + PlayerWeaponState"]
+    Anim["engine: AnimationEngine + PlayerWeaponState + ShaderSignal"]
     Ads["engine: AdsManager"]
     Recoil["engine: RaycastRecoilEngine"]
     Melee["engine: MeleeEngine"]
+    Compat["compat: VersionCompat (reflection, 0 NMS imports)"]
     Gui["gui: GuiManager, GuiListener, 5 Menus"]
     Model["model: WeaponDefinition, Animation, Stats, Ads, Recoil, Audio"]
 
@@ -90,16 +95,19 @@ flowchart TD
 
     Anim --> Ads
     Anim --> WM
+    Anim --> Compat
     Ads --> Anim
     Ads --> WM
     Recoil --> Anim
     Recoil --> WM
+    Recoil --> Compat
     Melee --> Anim
     Melee --> WM
 
     Gui --> WM
     Gui --> Anim
     WM --> Model
+    WM --> Compat
 ```
 
 ### Weapon Lifecycle State Machine (`WeaponState`)
@@ -155,6 +163,7 @@ Defined in [plugin.yml](src/main/resources/plugin.yml) and handled by [CSGComman
 | `/csg give <player> <id>` | — | Gives `<id>` (including aliases) to `<player>` and syncs held weapon state | `cookiecsg.use` |
 | `/csg list` | — | Lists all registered weapons, types, and display names | `cookiecsg.use` |
 | `/csg reload` | — | Hot-reloads `config.yml` and all weapon YAML files | `cookiecsg.use` |
+| `/csg shader <on\|off\|status>` | — | Toggles per-player Core Shader visuals on/off (instant Iris/OptiFine/vanilla fallback) | `cookiecsg.use` |
 
 Additional declared permission node in `plugin.yml`: `cookiecsg.admin` (`default: op`, reserved for administrative setups).
 
@@ -169,11 +178,22 @@ gun-controls:
   right-click-fire: false
   hold-to-ads: true
   hold-ads-release-ms: 350
+smoothness:
+  packet-visuals: true
+  recoil-smoothing: true
+  ads-fov-ramp: true
+shader:
+  enabled: true
+  default-player-enabled: true
 ```
 
 - `gun-controls.right-click-fire`: When `false`, Left-Click fires and Right-Click controls ADS; when `true`, swaps to Right-Click fire and Left-Click ADS.
 - `gun-controls.hold-to-ads`: Enables hold-to-ADS behavior when `right-click-fire` is `false`.
 - `gun-controls.hold-ads-release-ms`: Release watchdog timeout in milliseconds (minimum clamped to `100ms` in `CookieCSGPlugin`).
+- `smoothness.packet-visuals`: Sends visual frame updates via packets to reduce inventory metadata churn.
+- `smoothness.recoil-smoothing`: Applies weighted multi-tick recoil and recovery steps (`{0.55, 0.30, 0.15, -0.12, -0.08}`).
+- `smoothness.ads-fov-ramp`: Smoothly ramps ADS FOV over 3–4 ticks with smoothstep easing.
+- `shader.enabled` / `shader.default-player-enabled`: Controls global Core Shader RGB signaling (auto-disabled on MC `26.3+`) and default per-player state.
 
 ### Weapon YAML Schema (`plugins/CookieCSG/weapons/<id>.yml`)
 
@@ -278,7 +298,7 @@ audio:
 
 ## Bundled Default Vanilla LOD Pack (`Default/`)
 
-`CookieCSG-1.2.jar` ships with a ready-to-play Vanilla LOD pack (no arm/hand 3D models, low-poly LOD cube reduction, and 2D hotbar icons):
+`CookieCSG-1.3.jar` ships with a ready-to-play Vanilla LOD pack (no arm/hand 3D models, low-poly LOD cube reduction, and 2D hotbar icons):
 
 | Weapon | ID | Mode | Type | Material | LOD Cubes | Frames | Folder |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -299,7 +319,7 @@ Requires **Java 21** and **Maven 3.9+**:
 mvn package
 ```
 
-This runs the standalone-compatible test suite and produces `target/CookieCSG-1.2.jar` ready for deployment on Paper `1.21.4+` servers.
+This runs the standalone-compatible test suite and produces `target/CookieCSG-1.3.jar` ready for deployment on Paper `1.21.4–26.4` servers.
 
 ### Running Tests
 
@@ -307,4 +327,4 @@ This runs the standalone-compatible test suite and produces `target/CookieCSG-1.
 mvn test
 ```
 
-The **5 JUnit 5 suites (77 tests)** validate core models, YAML `mode: default` / `mode: model` serialization, bundled default extraction, Default LOD pack validation, GUI/command flows, and simulation engines (external `CookieCSG_DONE/Pack 1..3` checks are automatically skipped via JUnit assumptions when those large external asset packs are absent).
+The **7 JUnit 5 suites (91 tests)** validate core models, YAML `mode: default` / `mode: model` serialization, `single-item-model` resolution, `VersionCompat` fallback, smoothness pipelines (`Stage2SmoothnessTest`), Core Shader toggle/version gating (`Stage3ShaderTest`), bundled default extraction, Default LOD pack validation, GUI/command flows, and simulation engines (external `CookieCSG_DONE/Pack 1..3` checks are automatically skipped via JUnit assumptions when those large external asset packs are absent).
