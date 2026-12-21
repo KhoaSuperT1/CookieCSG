@@ -7,3 +7,17 @@ Thumbs.db
 *.jar
 *.rar
 *.zip
+
+CookieCSG_DONE/
+CookieCSG_DONE_orphan_backup/
+Default/
+Give away/
+test_host_*/
+
+docs/
+renders/
+scratch/
+graphify-out/
+
+MEMORY.md
+PLAN.md
