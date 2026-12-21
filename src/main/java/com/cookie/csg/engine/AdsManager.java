@@ -15,6 +15,7 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -150,7 +151,7 @@ public class AdsManager {
                     state.cancelAdsHold();
                 }
             }
-            removeZoomEffects(player);
+            removeZoomEffects(player, weapon);
 
             if (plugin != null && plugin.getAnimationEngine() != null) {
                 plugin.getAnimationEngine().playAdsTransition(player, weapon, false);
@@ -177,6 +178,8 @@ public class AdsManager {
             PlayerWeaponState state = plugin.getAnimationEngine().getState(player.getUniqueId());
             if (state != null) {
                 state.cancelAdsHold();
+                state.cancelAdsRamp();
+                state.setAdsProgress(0.0);
                 state.setAiming(false);
                 if (state.getCurrentState() == WeaponState.AIMING_ADS) {
                     state.setCurrentState(WeaponState.IDLE);
@@ -199,9 +202,8 @@ public class AdsManager {
         }
     }
 
-    public static float computeZoomWalkSpeed(int zoomLevel, double effectiveMoveSpeed) {
+    public static float computeWalkSpeedForFov(double targetFov, double effectiveMoveSpeed) {
         double safeAttr = Math.max(0.01, effectiveMoveSpeed);
-        double targetFov = targetFovModifierForZoomLevel(zoomLevel);
         double ratio = 2.0 * targetFov - 1.0;
         if (Math.abs(ratio) < 1e-4) {
             ratio = ratio < 0.0 ? -1e-4 : 1e-4;
@@ -211,6 +213,40 @@ public class AdsManager {
             return (float) Math.max(-1.0, Math.min(-0.02, rawWalkSpeed));
         }
         return (float) Math.max(0.02, Math.min(1.0, rawWalkSpeed));
+    }
+
+    public static float computeZoomWalkSpeed(int zoomLevel, double effectiveMoveSpeed) {
+        return computeWalkSpeedForFov(targetFovModifierForZoomLevel(zoomLevel), effectiveMoveSpeed);
+    }
+
+    public static int computeAdsRampTicks(WeaponDefinition weapon, boolean aiming) {
+        if (weapon == null || weapon.getAnimation() == null) {
+            return 3;
+        }
+        List<Integer> frames = aiming ? weapon.getAnimation().getAdsInFrames() : weapon.getAnimation().getAdsOutFrames();
+        int rate = Math.max(1, weapon.getAnimation().getAdsTickRate());
+        int rawTicks = (frames != null && !frames.isEmpty()) ? frames.size() * rate : 3;
+        return Math.max(3, Math.min(4, rawTicks));
+    }
+
+    public static float computeStepWalkSpeed(double startFov, double targetFov, double effectiveMoveSpeed, int step, int totalSteps) {
+        int safeTotal = Math.max(1, totalSteps);
+        double t = Math.max(0.0, Math.min(1.0, (double) step / safeTotal));
+        double eased = t * t * (3.0 - 2.0 * t);
+        double stepFov = startFov + (targetFov - startFov) * eased;
+        return computeWalkSpeedForFov(stepFov, effectiveMoveSpeed);
+    }
+
+    private static double estimateCurrentFov(float walkSpeed, double effectiveMoveSpeed) {
+        if (Math.abs(walkSpeed) < 1e-4f) {
+            return 1.0;
+        }
+        double abilitiesWalk = walkSpeed / 2.0;
+        double fov = ((effectiveMoveSpeed / abilitiesWalk) + 1.0) / 2.0;
+        if (Double.isNaN(fov) || Double.isInfinite(fov)) {
+            return 1.0;
+        }
+        return Math.max(0.1, Math.min(1.5, fov));
     }
 
     public void applyZoomEffects(Player player, WeaponDefinition weapon) {
@@ -265,6 +301,51 @@ public class AdsManager {
             player.setSprinting(false);
         }
 
+        PlayerWeaponState state = (plugin != null && plugin.getAnimationEngine() != null)
+            ? plugin.getAnimationEngine().getOrCreateState(uuid)
+            : null;
+        if (plugin != null && plugin.isAdsFovRampEnabled() && state != null) {
+            state.cancelAdsRamp();
+            final long rampToken = state.getAdsRampToken();
+            final double targetFov = targetFovModifierForZoomLevel(zoomLevel);
+            final double startFov = Math.max(targetFov, Math.min(1.0, estimateCurrentFov(player.getWalkSpeed(), effectiveAttr)));
+            final int totalSteps = computeAdsRampTicks(weapon, true);
+            final float firstWalkSpeed = computeStepWalkSpeed(startFov, targetFov, effectiveAttr, 1, totalSteps);
+            player.setWalkSpeed(firstWalkSpeed);
+            speedAttr.setBaseValue(savedBaseAttr);
+
+            BukkitTask rampTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+                private int step = 2;
+
+                @Override
+                public void run() {
+                    if (!player.isOnline() || !isAiming(player) || state.getAdsRampToken() != rampToken) {
+                        if (state.getAdsRampToken() == rampToken) {
+                            state.cancelAdsRamp();
+                        }
+                        return;
+                    }
+                    AttributeInstance curAttr = player.getAttribute(Attribute.MOVEMENT_SPEED);
+                    if (curAttr == null) {
+                        state.cancelAdsRamp();
+                        return;
+                    }
+                    if (step >= totalSteps) {
+                        player.setWalkSpeed(zoomWalkSpeed);
+                        curAttr.setBaseValue(savedBaseAttr);
+                        state.cancelAdsRamp();
+                        return;
+                    }
+                    float nextWalk = computeStepWalkSpeed(startFov, targetFov, effectiveAttr, step, totalSteps);
+                    player.setWalkSpeed(nextWalk);
+                    curAttr.setBaseValue(savedBaseAttr);
+                    step++;
+                }
+            }, 1L, 1L);
+            state.setAdsRampTask(rampTask);
+            return;
+        }
+
         player.setWalkSpeed(zoomWalkSpeed);
         speedAttr.setBaseValue(savedBaseAttr);
     }
@@ -273,8 +354,76 @@ public class AdsManager {
         if (player == null) {
             return;
         }
+        cancelPlayerRamp(player.getUniqueId());
         player.removePotionEffect(PotionEffectType.SLOWNESS);
         restoreWalkSpeed(player);
+    }
+
+    private void removeZoomEffects(Player player, WeaponDefinition weapon) {
+        if (player == null) {
+            return;
+        }
+        player.removePotionEffect(PotionEffectType.SLOWNESS);
+        UUID uuid = player.getUniqueId();
+        PlayerWeaponState state = (plugin != null && plugin.getAnimationEngine() != null)
+            ? plugin.getAnimationEngine().getState(uuid)
+            : null;
+        AttributeInstance speedAttr = player.getAttribute(Attribute.MOVEMENT_SPEED);
+        Float savedWalk = savedWalkSpeeds.get(uuid);
+        Double savedBaseAttr = savedBaseMoveSpeeds.get(uuid);
+        if (plugin != null && plugin.isAdsFovRampEnabled() && state != null && speedAttr != null && savedWalk != null && savedBaseAttr != null) {
+            state.cancelAdsRamp();
+            final long rampToken = state.getAdsRampToken();
+            final double effectiveAttr = Math.max(0.01, speedAttr.getValue());
+            final double startFov = estimateCurrentFov(player.getWalkSpeed(), effectiveAttr);
+            final double targetFov = 1.0;
+            final int totalSteps = computeAdsRampTicks(weapon, false);
+            final float firstWalkSpeed = computeStepWalkSpeed(startFov, targetFov, effectiveAttr, 1, totalSteps);
+            player.setWalkSpeed(firstWalkSpeed);
+            speedAttr.setBaseValue(savedBaseAttr);
+
+            BukkitTask rampTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+                private int step = 2;
+
+                @Override
+                public void run() {
+                    if (!player.isOnline() || isAiming(player) || state.getAdsRampToken() != rampToken) {
+                        if (state.getAdsRampToken() == rampToken) {
+                            state.cancelAdsRamp();
+                        }
+                        return;
+                    }
+                    if (step >= totalSteps) {
+                        state.cancelAdsRamp();
+                        restoreWalkSpeed(player);
+                        return;
+                    }
+                    AttributeInstance curAttr = player.getAttribute(Attribute.MOVEMENT_SPEED);
+                    if (curAttr == null) {
+                        state.cancelAdsRamp();
+                        restoreWalkSpeed(player);
+                        return;
+                    }
+                    float nextWalk = computeStepWalkSpeed(startFov, targetFov, effectiveAttr, step, totalSteps);
+                    player.setWalkSpeed(nextWalk);
+                    curAttr.setBaseValue(savedBaseAttr);
+                    step++;
+                }
+            }, 1L, 1L);
+            state.setAdsRampTask(rampTask);
+            return;
+        }
+        cancelPlayerRamp(uuid);
+        restoreWalkSpeed(player);
+    }
+
+    private void cancelPlayerRamp(UUID uuid) {
+        if (uuid != null && plugin != null && plugin.getAnimationEngine() != null) {
+            PlayerWeaponState state = plugin.getAnimationEngine().getState(uuid);
+            if (state != null) {
+                state.cancelAdsRamp();
+            }
+        }
     }
 
     public void sanitizeStaleZoomState(Player player) {
@@ -320,24 +469,15 @@ public class AdsManager {
         if (player == null) {
             return;
         }
-        cleanup(player.getUniqueId());
+        cleanupPlayerState(player.getUniqueId());
+        removeZoomEffects(player);
     }
 
     public void cleanup(UUID uuid) {
         if (uuid == null) {
             return;
         }
-        aimingPlayers.remove(uuid);
-        if (plugin != null && plugin.getAnimationEngine() != null) {
-            PlayerWeaponState state = plugin.getAnimationEngine().getState(uuid);
-            if (state != null) {
-                state.cancelAdsHold();
-                state.setAiming(false);
-                if (state.getCurrentState() == WeaponState.AIMING_ADS) {
-                    state.setCurrentState(WeaponState.IDLE);
-                }
-            }
-        }
+        cleanupPlayerState(uuid);
         Player player = Bukkit.getPlayer(uuid);
         if (player != null && player.isOnline()) {
             removeZoomEffects(player);
@@ -347,12 +487,30 @@ public class AdsManager {
         }
     }
 
+    private void cleanupPlayerState(UUID uuid) {
+        aimingPlayers.remove(uuid);
+        if (plugin != null && plugin.getAnimationEngine() != null) {
+            PlayerWeaponState state = plugin.getAnimationEngine().getState(uuid);
+            if (state != null) {
+                state.cancelAdsHold();
+                state.cancelAdsRamp();
+                state.setAdsProgress(0.0);
+                state.setAiming(false);
+                if (state.getCurrentState() == WeaponState.AIMING_ADS) {
+                    state.setCurrentState(WeaponState.IDLE);
+                }
+            }
+        }
+    }
+
     public void cleanupAll() {
         for (UUID uuid : aimingPlayers) {
             if (plugin != null && plugin.getAnimationEngine() != null) {
                 PlayerWeaponState state = plugin.getAnimationEngine().getState(uuid);
                 if (state != null) {
                     state.cancelAdsHold();
+                    state.cancelAdsRamp();
+                    state.setAdsProgress(0.0);
                     state.setAiming(false);
                 }
             }
@@ -362,6 +520,7 @@ public class AdsManager {
             }
         }
         for (UUID uuid : Set.copyOf(savedWalkSpeeds.keySet())) {
+            cancelPlayerRamp(uuid);
             Player player = Bukkit.getPlayer(uuid);
             if (player != null && player.isOnline()) {
                 restoreWalkSpeed(player);
@@ -373,6 +532,10 @@ public class AdsManager {
     }
 
     private void setItemCustomModelData(Player player, WeaponDefinition weapon, int modelData) {
+        if (plugin != null && plugin.getAnimationEngine() != null && weapon != null) {
+            plugin.getAnimationEngine().sendVisualFrame(player, weapon, modelData);
+            return;
+        }
         ItemStack item = player.getInventory().getItemInMainHand();
         if (item.getType() != Material.AIR && item.hasItemMeta()) {
             if (plugin != null && plugin.getWeaponManager() != null && weapon != null) {

@@ -42,6 +42,12 @@ public class PlayerWeaponState {
     private int autoFireRemainingTicks;
     private int consecutiveShots;
     private long lastShotForSpreadMs;
+    private double adsProgress;
+    private int lastFireFrameIndex;
+    private long lastFireTick;
+    private BukkitTask adsRampTask;
+    private long adsRampToken;
+    private final List<BukkitTask> recoilTasks;
 
     public PlayerWeaponState(UUID playerUuid) {
         this.playerUuid = playerUuid;
@@ -70,6 +76,12 @@ public class PlayerWeaponState {
         this.autoFireRemainingTicks = 0;
         this.consecutiveShots = 0;
         this.lastShotForSpreadMs = 0L;
+        this.adsProgress = 0.0;
+        this.lastFireFrameIndex = -1;
+        this.lastFireTick = -1L;
+        this.adsRampTask = null;
+        this.adsRampToken = 0L;
+        this.recoilTasks = new ArrayList<>();
     }
 
     public UUID getPlayerUuid() {
@@ -185,6 +197,81 @@ public class PlayerWeaponState {
 
     public void setLastFireTime(long lastFireTime) {
         this.lastFireTime = lastFireTime;
+        if (lastFireTime == 0L) {
+            this.lastFireTick = -1L;
+        }
+    }
+
+    public long getLastFireTick() {
+        return lastFireTick;
+    }
+
+    public void setLastFireTick(long lastFireTick) {
+        this.lastFireTick = lastFireTick;
+    }
+
+    public double getAdsProgress() {
+        return adsProgress;
+    }
+
+    public void setAdsProgress(double adsProgress) {
+        if (Double.isNaN(adsProgress)) {
+            this.adsProgress = 0.0;
+            return;
+        }
+        this.adsProgress = Math.max(0.0, Math.min(1.0, adsProgress));
+    }
+
+    public int getLastFireFrameIndex() {
+        return lastFireFrameIndex;
+    }
+
+    public void setLastFireFrameIndex(int lastFireFrameIndex) {
+        this.lastFireFrameIndex = lastFireFrameIndex;
+    }
+
+    public BukkitTask getAdsRampTask() {
+        return adsRampTask;
+    }
+
+    public long getAdsRampToken() {
+        return adsRampToken;
+    }
+
+    public long nextAdsRampToken() {
+        return ++this.adsRampToken;
+    }
+
+    public void setAdsRampTask(BukkitTask adsRampTask) {
+        if (this.adsRampTask != null && !this.adsRampTask.isCancelled() && this.adsRampTask != adsRampTask) {
+            this.adsRampTask.cancel();
+        }
+        this.adsRampTask = adsRampTask;
+    }
+
+    public void cancelAdsRamp() {
+        this.adsRampToken++;
+        if (this.adsRampTask != null && !this.adsRampTask.isCancelled()) {
+            this.adsRampTask.cancel();
+        }
+        this.adsRampTask = null;
+    }
+
+    public void addRecoilTask(BukkitTask task) {
+        if (task == null) {
+            return;
+        }
+        this.recoilTasks.removeIf(t -> t == null || t.isCancelled());
+        this.recoilTasks.add(task);
+    }
+
+    public void cancelRecoilTasks() {
+        for (BukkitTask task : this.recoilTasks) {
+            if (task != null && !task.isCancelled()) {
+                task.cancel();
+            }
+        }
+        this.recoilTasks.clear();
     }
 
     public boolean isAiming() {

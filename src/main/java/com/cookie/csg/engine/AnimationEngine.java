@@ -1,6 +1,7 @@
 package com.cookie.csg.engine;
 
 import com.cookie.csg.CookieCSGPlugin;
+import com.cookie.csg.compat.VersionCompat;
 import com.cookie.csg.manager.WeaponManager;
 import com.cookie.csg.model.WeaponAnimation;
 import com.cookie.csg.model.WeaponDefinition;
@@ -53,6 +54,8 @@ public class AnimationEngine {
         PlayerWeaponState state = playerStates.remove(uuid);
         if (state != null) {
             state.cancelAdsHold();
+            state.cancelAdsRamp();
+            state.cancelRecoilTasks();
             state.cancelAutoFire();
             state.resetSprayState();
             state.interrupt();
@@ -65,6 +68,8 @@ public class AnimationEngine {
         }
         for (PlayerWeaponState state : playerStates.values()) {
             state.cancelAdsHold();
+            state.cancelAdsRamp();
+            state.cancelRecoilTasks();
             state.cancelAutoFire();
             state.resetSprayState();
             state.interrupt();
@@ -118,7 +123,10 @@ public class AnimationEngine {
             WeaponDefinition w = plugin.getWeaponManager().getWeapon(held);
             PlayerWeaponState state = getOrCreateState(player.getUniqueId());
             if (w != null && w.getAnimation() != null && state.getCurrentState() == WeaponState.IDLE && !state.isAiming()) {
-                plugin.getWeaponManager().applyWeaponVisual(held, w, w.getAnimation().getIdleModelData());
+                plugin.getWeaponManager().applyWeaponVisual(held, w, w.getAnimation().getIdleModelData(), null);
+                if (!w.isDefaultMode() && plugin.isShaderEnabledFor(player)) {
+                    sendVisualFrame(player, held, w, w.getAnimation().getIdleModelData(), resolveShaderColors(player, w, ShaderSignal.Mode.IDLE, 1.0), -1);
+                }
             }
             applySwingSuppression(player);
         } else {
@@ -134,10 +142,14 @@ public class AnimationEngine {
     }
 
     public void startDeploy(Player player, WeaponDefinition weapon) {
-        startDeploy(player, weapon, player != null ? player.getInventory().getItemInMainHand() : null);
+        startDeploy(player, weapon, player != null ? player.getInventory().getItemInMainHand() : null, -1);
     }
 
     public void startDeploy(Player player, WeaponDefinition weapon, ItemStack targetItem) {
+        startDeploy(player, weapon, targetItem, -1);
+    }
+
+    public void startDeploy(Player player, WeaponDefinition weapon, ItemStack targetItem, int hotbarSlot) {
         if (player == null || weapon == null) {
             return;
         }
@@ -150,6 +162,10 @@ public class AnimationEngine {
         }
 
         state.cancelAutoFire();
+        state.cancelAdsRamp();
+        state.cancelRecoilTasks();
+        state.setAdsProgress(0.0);
+        state.setLastFireFrameIndex(-1);
         state.setLastRightClickMs(0L);
         state.setMeleeComboStep(0);
         state.interrupt();
@@ -176,14 +192,17 @@ public class AnimationEngine {
             player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(weapon.getAudio().getDeploy()), 1.0f, 1.0f);
         }
 
+        int[] deployColors = resolveShaderColors(player, weapon, ShaderSignal.Mode.DEPLOY, 1.0);
+
         if (deployFrames != null && !deployFrames.isEmpty()) {
             int first = deployFrames.get(0);
             if (first > 0) {
-                setItemCustomModelData(targetItem, weapon, first);
+                sendVisualFrame(player, targetItem, weapon, first, deployColors, hotbarSlot);
             } else {
-                resetIdleModel(targetItem, weapon);
+                sendVisualFrame(player, targetItem, weapon, weapon.getAnimation().getIdleModelData(), deployColors, hotbarSlot);
             }
 
+            int totalRateTicks = deployFrames.size() * rate;
             BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
                 private int tick = 1;
                 private int lastFrameIdx = 0;
@@ -198,12 +217,21 @@ public class AnimationEngine {
                         restoreCurrentBaseModel(player, weapon);
                         return;
                     }
-                    int frameIdx = Math.min(deployFrames.size() - 1, (int) (((long) tick * deployFrames.size()) / deployTicks));
+                    int frameIdx;
+                    if (deployTicks == totalRateTicks) {
+                        frameIdx = Math.min(deployFrames.size() - 1, tick / rate);
+                    } else if (rate > 1 && deployTicks > totalRateTicks) {
+                        int sampleTick = (tick / rate) * rate;
+                        frameIdx = Math.min(deployFrames.size() - 1, (int) (((long) sampleTick * deployFrames.size()) / deployTicks));
+                    } else {
+                        frameIdx = Math.min(deployFrames.size() - 1, (int) (((long) tick * deployFrames.size()) / deployTicks));
+                    }
                     if (frameIdx != lastFrameIdx) {
                         lastFrameIdx = frameIdx;
                         int model = deployFrames.get(frameIdx);
                         if (model > 0) {
-                            setItemCustomModelData(player, weapon, model);
+                            int[] frameColors = (deployColors != null && plugin != null && plugin.isShaderEnabledFor(player)) ? deployColors : null;
+                            sendVisualFrame(player, weapon, model, frameColors);
                         }
                     }
                     tick++;
@@ -213,9 +241,9 @@ public class AnimationEngine {
         } else {
             int deployModel = weapon.getAnimation().getDeployModelData();
             if (deployModel > 0) {
-                setItemCustomModelData(targetItem, weapon, deployModel);
+                sendVisualFrame(player, targetItem, weapon, deployModel, deployColors, hotbarSlot);
             } else {
-                resetIdleModel(targetItem, weapon);
+                sendVisualFrame(player, targetItem, weapon, weapon.getAnimation().getIdleModelData(), deployColors, hotbarSlot);
             }
 
             BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
@@ -312,9 +340,36 @@ public class AnimationEngine {
         PlayerWeaponState state = getState(player.getUniqueId());
         if (state != null) {
             state.cancelAutoFire();
+            state.cancelRecoilTasks();
             state.setLastRightClickMs(0L);
+            state.setLastFireFrameIndex(-1);
             state.interrupt();
         }
+    }
+
+    public static int computeAdsStartIndex(boolean prevAiming, boolean targetAiming, double prevProgress, int frameCount) {
+        if (frameCount <= 1) {
+            return 0;
+        }
+        if (prevAiming != targetAiming && prevProgress > 0.0 && prevProgress < 1.0) {
+            double ratio = targetAiming ? prevProgress : (1.0 - prevProgress);
+            return Math.max(0, Math.min(frameCount - 1, (int) Math.round(ratio * (frameCount - 1))));
+        }
+        return 0;
+    }
+
+    public static int computeNextFireStartIndex(int lastFrameIndex, int frameCount, boolean continuousShot) {
+        if (frameCount <= 1 || !continuousShot) {
+            return 0;
+        }
+        if (frameCount == 2) {
+            return (lastFrameIndex >= 0 ? lastFrameIndex + 1 : 1) % 2;
+        }
+        if (lastFrameIndex < 0) {
+            return 1;
+        }
+        int candidate = lastFrameIndex + 1;
+        return (candidate >= frameCount || candidate < 1) ? 1 : candidate;
     }
 
     public void playAdsTransition(Player player, WeaponDefinition weapon, boolean aiming) {
@@ -322,20 +377,25 @@ public class AnimationEngine {
             return;
         }
         PlayerWeaponState state = getOrCreateState(player.getUniqueId());
+        boolean prevAiming = state.isAiming();
+        double prevProgress = state.getAdsProgress();
         state.interrupt();
         state.setAiming(aiming);
         WeaponState targetState = aiming ? WeaponState.AIMING_ADS : WeaponState.IDLE;
         state.setCurrentState(targetState);
         if (weapon.isDefaultMode()) {
+            state.setAdsProgress(aiming ? 1.0 : 0.0);
             return;
         }
         final long token = state.getActionToken();
 
         List<Integer> frames = aiming ? weapon.getAnimation().getAdsInFrames() : weapon.getAnimation().getAdsOutFrames();
         int settleModel = aiming ? weapon.getAnimation().getAdsModelData() : weapon.getAnimation().getIdleModelData();
+        int[] adsColors = resolveShaderColors(player, weapon, aiming ? ShaderSignal.Mode.ADS_IN : ShaderSignal.Mode.ADS_OUT, 1.0);
         if (frames == null || frames.isEmpty()) {
+            state.setAdsProgress(aiming ? 1.0 : 0.0);
             if (settleModel > 0) {
-                setItemCustomModelData(player, weapon, settleModel);
+                sendVisualFrame(player, weapon, settleModel, adsColors);
             } else {
                 restoreCurrentBaseModel(player, weapon);
             }
@@ -343,12 +403,14 @@ public class AnimationEngine {
         }
 
         long stepTicks = Math.max(1L, weapon.getAnimation().getAdsTickRate());
-        int firstFrame = frames.get(0);
+        int startIndex = computeAdsStartIndex(prevAiming, aiming, prevProgress, frames.size());
+        int firstFrame = frames.get(startIndex);
+        state.setAdsProgress(computeAdsProgressForFrame(aiming, startIndex, frames.size()));
         if (firstFrame > 0) {
-            setItemCustomModelData(player, weapon, firstFrame);
+            sendVisualFrame(player, weapon, firstFrame, adsColors);
         }
         BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
-            private int index = 1;
+            private int index = startIndex + 1;
 
             @Override
             public void run() {
@@ -356,12 +418,15 @@ public class AnimationEngine {
                     return;
                 }
                 if (index < frames.size()) {
+                    state.setAdsProgress(computeAdsProgressForFrame(aiming, index, frames.size()));
                     int model = frames.get(index);
                     if (model > 0) {
-                        setItemCustomModelData(player, weapon, model);
+                        int[] frameColors = (adsColors != null && plugin != null && plugin.isShaderEnabledFor(player)) ? adsColors : null;
+                        sendVisualFrame(player, weapon, model, frameColors);
                     }
                     index++;
                 } else {
+                    state.setAdsProgress(aiming ? 1.0 : 0.0);
                     state.interrupt();
                     restoreCurrentBaseModel(player, weapon);
                 }
@@ -370,11 +435,20 @@ public class AnimationEngine {
         state.setActiveTask(task);
     }
 
+    private static double computeAdsProgressForFrame(boolean aiming, int frameIndex, int frameCount) {
+        double fraction = (frameIndex + 1.0) / (frameCount + 1.0);
+        return aiming ? fraction : (1.0 - fraction);
+    }
+
     public void playFireAnimation(Player player, WeaponDefinition weapon, boolean isAds) {
-        playFireAnimation(player, weapon, isAds, false);
+        playFireAnimation(player, weapon, isAds, false, computeFireStrength(weapon));
     }
 
     public void playFireAnimation(Player player, WeaponDefinition weapon, boolean isAds, boolean continuousShot) {
+        playFireAnimation(player, weapon, isAds, continuousShot, computeFireStrength(weapon));
+    }
+
+    public void playFireAnimation(Player player, WeaponDefinition weapon, boolean isAds, boolean continuousShot, double fireStrength) {
         if (player == null || weapon == null || weapon.isDefaultMode()) {
             return;
         }
@@ -388,12 +462,13 @@ public class AnimationEngine {
         final long token = state.getActionToken();
         state.setCurrentState(WeaponState.FIRING);
         long stepTicks = Math.max(1L, weapon.getAnimation().getFireTickRate());
+        int[] fireColors = resolveShaderColors(player, weapon, ShaderSignal.Mode.FIRE, fireStrength);
 
         if (effectiveAds) {
             List<Integer> adsFireFrames = weapon.getAnimation().getAdsFireFrames();
             if (adsFireFrames != null && !adsFireFrames.isEmpty()) {
-                int startIndex = (continuousShot && adsFireFrames.size() >= 3) ? 1 : 0;
-                BukkitTask task = playFrameSequence(player, weapon, state, token, adsFireFrames, stepTicks, startIndex);
+                int startIndex = computeNextFireStartIndex(state.getLastFireFrameIndex(), adsFireFrames.size(), continuousShot);
+                BukkitTask task = playFrameSequence(player, weapon, state, token, adsFireFrames, stepTicks, startIndex, true, fireColors);
                 state.setActiveTask(task);
                 return;
             }
@@ -402,13 +477,15 @@ public class AnimationEngine {
                 fireModel = weapon.getAnimation().getAdsModelData();
             }
             if (fireModel > 0) {
-                setItemCustomModelData(player, weapon, fireModel);
+                sendVisualFrame(player, weapon, fireModel, fireColors);
             }
 
             BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!player.isOnline() || state.getActionToken() != token || state.getCurrentState() != WeaponState.FIRING) {
                     return;
                 }
+                state.setAdsProgress(1.0);
+                state.setLastFireFrameIndex(-1);
                 state.interrupt();
                 restoreCurrentBaseModel(player, weapon);
             }, 2L);
@@ -416,10 +493,11 @@ public class AnimationEngine {
         } else {
             List<Integer> fireFrames = weapon.getAnimation().getFireFrames();
             if (fireFrames != null && !fireFrames.isEmpty()) {
-                int startIndex = (continuousShot && fireFrames.size() >= 3) ? 1 : 0;
-                BukkitTask task = playFrameSequence(player, weapon, state, token, fireFrames, stepTicks, startIndex);
+                int startIndex = computeNextFireStartIndex(state.getLastFireFrameIndex(), fireFrames.size(), continuousShot);
+                BukkitTask task = playFrameSequence(player, weapon, state, token, fireFrames, stepTicks, startIndex, true, fireColors);
                 state.setActiveTask(task);
             } else {
+                state.setLastFireFrameIndex(-1);
                 state.interrupt();
                 restoreCurrentBaseModel(player, weapon);
             }
@@ -521,7 +599,7 @@ public class AnimationEngine {
                 ItemStack initItem = (targetItem != null && targetItem.getType() != Material.AIR)
                     ? targetItem
                     : player.getInventory().getItemInMainHand();
-                setItemCustomModelData(initItem, weapon, firstReload);
+                sendVisualFrame(player, initItem, weapon, firstReload, null, -1);
             }
             BukkitTask frameTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
                 private int tick = 1;
@@ -610,7 +688,7 @@ public class AnimationEngine {
             ItemStack initItem = (targetItem != null && targetItem.getType() != Material.AIR)
                 ? targetItem
                 : player.getInventory().getItemInMainHand();
-            setItemCustomModelData(initItem, weapon, firstModel);
+            sendVisualFrame(player, initItem, weapon, firstModel, null, -1);
         }
 
         BukkitTask frameTask = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
@@ -735,15 +813,18 @@ public class AnimationEngine {
     }
 
     private BukkitTask playFrameSequence(Player player, WeaponDefinition weapon, PlayerWeaponState state, long token, List<Integer> frames, long stepTicks) {
-        return playFrameSequence(player, weapon, state, token, frames, stepTicks, 0);
+        return playFrameSequence(player, weapon, state, token, frames, stepTicks, 0, false, null);
     }
 
-    private BukkitTask playFrameSequence(Player player, WeaponDefinition weapon, PlayerWeaponState state, long token, List<Integer> frames, long stepTicks, int startIndex) {
+    private BukkitTask playFrameSequence(Player player, WeaponDefinition weapon, PlayerWeaponState state, long token, List<Integer> frames, long stepTicks, int startIndex, boolean trackFireCycle, int[] shaderColors) {
         long clampedStep = Math.max(1L, stepTicks);
         int clampedStart = Math.max(0, Math.min(startIndex, frames.size() - 1));
+        if (trackFireCycle) {
+            state.setLastFireFrameIndex(clampedStart);
+        }
         int firstModel = frames.get(clampedStart);
         if (firstModel > 0) {
-            setItemCustomModelData(player, weapon, firstModel);
+            sendVisualFrame(player, weapon, firstModel, shaderColors);
         }
         return Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
             private int index = clampedStart + 1;
@@ -754,17 +835,77 @@ public class AnimationEngine {
                     return;
                 }
                 if (index < frames.size()) {
+                    if (trackFireCycle) {
+                        state.setLastFireFrameIndex(index);
+                    }
                     int model = frames.get(index);
                     if (model > 0) {
-                        setItemCustomModelData(player, weapon, model);
+                        int[] frameColors = (shaderColors != null && plugin != null && plugin.isShaderEnabledFor(player)) ? shaderColors : null;
+                        sendVisualFrame(player, weapon, model, frameColors);
                     }
                     index++;
                 } else {
+                    if (trackFireCycle) {
+                        state.setLastFireFrameIndex(-1);
+                        if (state.isAiming()) {
+                            state.setAdsProgress(1.0);
+                        }
+                    }
                     state.interrupt();
                     restoreCurrentBaseModel(player, weapon);
                 }
             }
         }, clampedStep, clampedStep);
+    }
+
+    public static double computeFireStrength(WeaponDefinition weapon) {
+        double vRecoil = (weapon != null && weapon.getRecoil() != null) ? weapon.getRecoil().getVertical() : 1.0;
+        return computeFireStrength(vRecoil);
+    }
+
+    public static double computeFireStrength(double vRecoil) {
+        if (!Double.isFinite(vRecoil)) {
+            return 1.0;
+        }
+        return Math.max(0.5, Math.min(1.8, vRecoil / 1.5));
+    }
+
+    public int[] resolveShaderColors(Player player, WeaponDefinition weapon, ShaderSignal.Mode mode, double strength) {
+        if (player == null || weapon == null || mode == null || weapon.isDefaultMode() || plugin == null || !plugin.isShaderEnabledFor(player)) {
+            return null;
+        }
+        return new int[]{ShaderSignal.encode(mode, ShaderSignal.safeGameTime(player), strength)};
+    }
+
+    public void refreshShaderVisual(Player player) {
+        if (player == null || plugin == null || plugin.getWeaponManager() == null || player.getInventory() == null) {
+            return;
+        }
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (held == null || held.getType() == Material.AIR || !plugin.getWeaponManager().isWeapon(held)) {
+            return;
+        }
+        WeaponDefinition weapon = plugin.getWeaponManager().getWeapon(held);
+        if (weapon == null || weapon.isDefaultMode() || weapon.getAnimation() == null) {
+            return;
+        }
+        PlayerWeaponState state = getState(player.getUniqueId());
+        WeaponState curState = state != null ? state.getCurrentState() : WeaponState.IDLE;
+        if (curState == WeaponState.RELOADING || curState == WeaponState.INSPECTING) {
+            return;
+        }
+        boolean aiming = (state != null && state.isAiming()) || (adsManager != null && adsManager.isAiming(player));
+        int targetModel = (aiming && weapon.getAnimation().getAdsModelData() > 0)
+            ? weapon.getAnimation().getAdsModelData()
+            : weapon.getAnimation().getIdleModelData();
+        if (targetModel <= 0) {
+            return;
+        }
+        int[] colors = resolveShaderColors(player, weapon, ShaderSignal.Mode.IDLE, 1.0);
+        if (colors == null && VersionCompat.hasCustomModelDataColors(held)) {
+            plugin.getWeaponManager().applyWeaponVisual(held, weapon, targetModel, null);
+        }
+        sendVisualFrame(player, held, weapon, targetModel, colors, -1);
     }
 
     public void restoreCurrentBaseModel(Player player, WeaponDefinition weapon) {
@@ -777,7 +918,7 @@ public class AnimationEngine {
             ? weapon.getAnimation().getAdsModelData()
             : weapon.getAnimation().getIdleModelData();
         if (targetModel > 0) {
-            setItemCustomModelData(player, weapon, targetModel);
+            sendVisualFrame(player, weapon, targetModel, resolveShaderColors(player, weapon, ShaderSignal.Mode.IDLE, 1.0));
         }
     }
 
@@ -798,9 +939,47 @@ public class AnimationEngine {
         setItemCustomModelData(player, weapon, modelData);
     }
 
+    public void sendVisualFrame(Player player, WeaponDefinition weapon, int modelData) {
+        sendVisualFrame(player, weapon, modelData, null);
+    }
+
+    public void sendVisualFrame(Player player, WeaponDefinition weapon, int modelData, int[] shaderColors) {
+        if (player == null) {
+            return;
+        }
+        sendVisualFrame(player, player.getInventory().getItemInMainHand(), weapon, modelData, shaderColors, -1);
+    }
+
+    public void sendVisualFrame(Player player, ItemStack targetItem, WeaponDefinition weapon, int modelData, int[] shaderColors, int hotbarSlot) {
+        if (player == null) {
+            return;
+        }
+        ItemStack visualBase = (targetItem != null && targetItem.getType() != Material.AIR)
+            ? targetItem
+            : player.getInventory().getItemInMainHand();
+        if (visualBase == null || visualBase.getType() == Material.AIR || !visualBase.hasItemMeta()) {
+            return;
+        }
+        if (plugin != null && plugin.isPacketVisualsEnabled() && plugin.getWeaponManager() != null && weapon != null) {
+            ItemStack copy = plugin.getWeaponManager().buildVisualFrameCopy(visualBase, weapon, modelData, shaderColors);
+            if (copy != null) {
+                boolean sent = hotbarSlot >= 0
+                    ? VersionCompat.sendSlotVisualPacket(player, hotbarSlot, copy)
+                    : VersionCompat.sendMainHandVisualPacket(player, copy);
+                if (sent) {
+                    return;
+                }
+            }
+        }
+        if (plugin != null && plugin.getWeaponManager() != null && weapon != null) {
+            plugin.getWeaponManager().applyWeaponVisual(visualBase, weapon, modelData, shaderColors);
+            return;
+        }
+        visualBase.editMeta(meta -> meta.setCustomModelData(modelData));
+    }
+
     private void setItemCustomModelData(Player player, WeaponDefinition weapon, int modelData) {
-        ItemStack item = player.getInventory().getItemInMainHand();
-        setItemCustomModelData(item, weapon, modelData);
+        sendVisualFrame(player, weapon, modelData);
     }
 
     private void setItemCustomModelData(ItemStack item, WeaponDefinition weapon, int modelData) {

@@ -35,6 +35,7 @@ public class WeaponAnimation {
     private int reloadLoopTicks;
     private int reloadEndTicks;
     private String itemModelNamespace = "cookie_csg";
+    private boolean singleItemModel = false;
     private Map<Integer, String> frameModels;
     private transient final Map<Integer, String> resolvedKeyCache = new ConcurrentHashMap<>();
     private transient volatile String cachedKeyIdentity = "";
@@ -356,6 +357,15 @@ public class WeaponAnimation {
             || itemModelNamespace.isBlank()
             || "none".equalsIgnoreCase(itemModelNamespace)
             || "vanilla".equalsIgnoreCase(itemModelNamespace);
+    }
+
+    public boolean isSingleItemModel() {
+        return singleItemModel;
+    }
+
+    public void setSingleItemModel(boolean singleItemModel) {
+        this.singleItemModel = singleItemModel;
+        invalidateKeyCache();
     }
 
     public boolean hasCustomVisuals() {

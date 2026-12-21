@@ -5,14 +5,17 @@ import com.cookie.csg.engine.AdsManager;
 import com.cookie.csg.engine.AnimationEngine;
 import com.cookie.csg.engine.MeleeEngine;
 import com.cookie.csg.engine.RaycastRecoilEngine;
+import com.cookie.csg.engine.ShaderSignal;
 import com.cookie.csg.gui.GuiListener;
 import com.cookie.csg.gui.GuiManager;
 import com.cookie.csg.listener.WeaponInteractionListener;
 import com.cookie.csg.manager.WeaponManager;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,14 +34,18 @@ public class CookieCSGPlugin extends JavaPlugin {
     private boolean rightClickFireForGuns;
     private boolean holdToAds = true;
     private long holdAdsReleaseMs = 350L;
+    private boolean packetVisualsEnabled = true;
+    private boolean recoilSmoothingEnabled = true;
+    private boolean adsFovRampEnabled = true;
+    private boolean shaderEnabled = true;
+    private boolean defaultPlayerShaderEnabled = true;
+    private volatile Map<UUID, Boolean> playerShaderPreferences = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
         instance = this;
         saveDefaultConfig();
-        this.rightClickFireForGuns = getConfig().getBoolean("gun-controls.right-click-fire", false);
-        this.holdToAds = getConfig().getBoolean("gun-controls.hold-to-ads", true);
-        this.holdAdsReleaseMs = Math.max(100L, getConfig().getLong("gun-controls.hold-ads-release-ms", 350L));
+        loadControlConfig();
 
         this.weaponManager = new WeaponManager(this);
         this.weaponManager.loadWeapons();
@@ -126,11 +133,128 @@ public class CookieCSGPlugin extends JavaPlugin {
         this.holdAdsReleaseMs = Math.max(100L, holdAdsReleaseMs);
     }
 
+    public boolean isPacketVisualsEnabled() {
+        return packetVisualsEnabled;
+    }
+
+    public void setPacketVisualsEnabled(boolean packetVisualsEnabled) {
+        this.packetVisualsEnabled = packetVisualsEnabled;
+    }
+
+    public boolean isRecoilSmoothingEnabled() {
+        return recoilSmoothingEnabled;
+    }
+
+    public void setRecoilSmoothingEnabled(boolean recoilSmoothingEnabled) {
+        this.recoilSmoothingEnabled = recoilSmoothingEnabled;
+    }
+
+    public boolean isAdsFovRampEnabled() {
+        return adsFovRampEnabled;
+    }
+
+    public void setAdsFovRampEnabled(boolean adsFovRampEnabled) {
+        this.adsFovRampEnabled = adsFovRampEnabled;
+    }
+
+    public boolean isShaderEnabled() {
+        return shaderEnabled;
+    }
+
+    public void setShaderEnabled(boolean shaderEnabled) {
+        this.shaderEnabled = shaderEnabled;
+    }
+
+    public boolean isDefaultPlayerShaderEnabled() {
+        return defaultPlayerShaderEnabled;
+    }
+
+    public void setDefaultPlayerShaderEnabled(boolean defaultPlayerShaderEnabled) {
+        this.defaultPlayerShaderEnabled = defaultPlayerShaderEnabled;
+    }
+
+    public boolean isShaderSupportedOnServer() {
+        try {
+            if (Bukkit.getServer() == null) {
+                return true;
+            }
+            String mcVersion = Bukkit.getMinecraftVersion();
+            if (mcVersion == null || mcVersion.isBlank()) {
+                return true;
+            }
+            return ShaderSignal.supportsCoreShaderVersion(mcVersion);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public boolean isShaderEnabledFor(Player player) {
+        if (!shaderEnabled || player == null) {
+            return false;
+        }
+        return isShaderEnabledFor(player.getUniqueId());
+    }
+
+    public boolean isShaderEnabledFor(UUID playerId) {
+        if (!shaderEnabled || !isShaderSupportedOnServer() || playerId == null) {
+            return false;
+        }
+        Map<UUID, Boolean> prefs = playerShaderPreferences;
+        if (prefs != null) {
+            Boolean override = prefs.get(playerId);
+            if (override != null) {
+                return override;
+            }
+        }
+        return defaultPlayerShaderEnabled;
+    }
+
+    public Boolean getPlayerShaderOverride(UUID playerId) {
+        Map<UUID, Boolean> prefs = playerShaderPreferences;
+        if (playerId == null || prefs == null) {
+            return null;
+        }
+        return prefs.get(playerId);
+    }
+
+    public void setShaderEnabledFor(UUID playerId, boolean enabled) {
+        if (playerId == null) {
+            return;
+        }
+        Map<UUID, Boolean> prefs = playerShaderPreferences;
+        if (prefs == null) {
+            synchronized (this) {
+                prefs = playerShaderPreferences;
+                if (prefs == null) {
+                    prefs = new ConcurrentHashMap<>();
+                    playerShaderPreferences = prefs;
+                }
+            }
+        }
+        prefs.put(playerId, enabled);
+    }
+
+    public void clearShaderPreference(UUID playerId) {
+        Map<UUID, Boolean> prefs = playerShaderPreferences;
+        if (playerId != null && prefs != null) {
+            prefs.remove(playerId);
+        }
+    }
+
     public void reloadPluginConfig() {
         reloadConfig();
+        loadControlConfig();
+    }
+
+    private void loadControlConfig() {
         this.rightClickFireForGuns = getConfig().getBoolean("gun-controls.right-click-fire", false);
         this.holdToAds = getConfig().getBoolean("gun-controls.hold-to-ads", true);
         this.holdAdsReleaseMs = Math.max(100L, getConfig().getLong("gun-controls.hold-ads-release-ms", 350L));
+        this.packetVisualsEnabled = getConfig().getBoolean("smoothness.packet-visuals", true);
+        this.recoilSmoothingEnabled = getConfig().getBoolean("smoothness.recoil-smoothing", true);
+        this.adsFovRampEnabled = getConfig().getBoolean("smoothness.ads-fov-ramp", true);
+        this.shaderEnabled = getConfig().getBoolean("shader.enabled", true);
+        this.defaultPlayerShaderEnabled = getConfig().getBoolean("shader.default-player-enabled", true);
     }
 
     public boolean isApplyingWeaponDamage(UUID playerId) {

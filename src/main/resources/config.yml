@@ -2,3 +2,10 @@ gun-controls:
   right-click-fire: false
   hold-to-ads: true
   hold-ads-release-ms: 350
+smoothness:
+  packet-visuals: true
+  recoil-smoothing: true
+  ads-fov-ramp: true
+shader:
+  enabled: true
+  default-player-enabled: true

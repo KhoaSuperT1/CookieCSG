@@ -612,9 +612,16 @@ public class AnimationSimulatorTest {
             int frozenInspectCmd = getCmd(item);
             fireInteract(shootAction, EquipmentSlot.HAND);
             st = animationEngine.getState(playerState.uuid);
-            assertNotEquals(WeaponState.INSPECTING, st.getCurrentState(), id + ": Left-Click during cooldown stayed in INSPECTING");
-            assertNotEquals(frozenInspectCmd, getCmd(item), id + ": Left-Click during cooldown froze on inspect frame " + frozenInspectCmd);
-            if (!weapon.getType().isGun()) {
+            if (weapon.getType().isGun()) {
+                assertEquals(WeaponState.INSPECTING, st.getCurrentState(), id + ": Gun Left-Click during cooldown must preserve INSPECTING");
+                assertEquals(frozenInspectCmd, getCmd(item), id + ": Gun Left-Click during cooldown must keep inspect frame " + frozenInspectCmd);
+                st.setLastFireTime(0L);
+                fireInteract(shootAction, EquipmentSlot.HAND);
+                assertNotEquals(WeaponState.INSPECTING, st.getCurrentState(), id + ": Gun Left-Click after cooldown did not exit INSPECTING");
+                sharedScheduler.advanceTicks(fireTicks);
+            } else {
+                assertNotEquals(WeaponState.INSPECTING, st.getCurrentState(), id + ": Left-Click during cooldown stayed in INSPECTING");
+                assertNotEquals(frozenInspectCmd, getCmd(item), id + ": Left-Click during cooldown froze on inspect frame " + frozenInspectCmd);
                 int meleeTicks = Math.max(1, weapon.getAnimation().getFireFrames().size() * Math.max(1, weapon.getAnimation().getFireTickRate()));
                 sharedScheduler.advanceTicks(meleeTicks + 2);
             }

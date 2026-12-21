@@ -1,12 +1,14 @@
 package com.cookie.csg.engine;
 
 import com.cookie.csg.CookieCSGPlugin;
+import com.cookie.csg.compat.VersionCompat;
 import com.cookie.csg.manager.WeaponManager;
 import com.cookie.csg.model.FireMode;
 import com.cookie.csg.model.WeaponDefinition;
 import com.cookie.csg.model.WeaponType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.Location;
 import org.bukkit.Particle;
@@ -14,35 +16,24 @@ import org.bukkit.Sound;
 import org.bukkit.block.Block;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.util.Collections;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class RaycastRecoilEngine {
 
-    static final int RECOIL_TELEPORT_ID = Integer.MAX_VALUE;
-
-    private static volatile boolean nmsChecked = false;
-    private static volatile boolean nmsReady = false;
-    private static Object nmsVec3Zero;
-    private static Constructor<?> nmsPmrCtor;
-    private static Set<?> nmsRelativeFlags;
-    private static Method nmsPosPacketOfMethod;
-    private static Field nmsConnectionField;
-    private static Method nmsSendPacketMethod;
-    private static volatile Class<?> cachedPlayerClass;
-    private static volatile Method cachedGetHandleMethod;
+    static final int RECOIL_TELEPORT_ID = VersionCompat.RECOIL_TELEPORT_ID;
+    public static final double TRACER_STEP_BLOCKS = 3.2;
+    public static final int MAX_SHOTGUN_TRACER_RAYS = 3;
+    private static final float[] RECOIL_STEP_WEIGHTS = {0.55f, 0.30f, 0.15f, -0.12f, -0.08f};
 
     private final CookieCSGPlugin plugin;
+    private int lastSeenServerTick = Integer.MIN_VALUE;
+    private boolean serverTickAdvancing = false;
 
     public RaycastRecoilEngine(CookieCSGPlugin plugin) {
         this.plugin = plugin;
@@ -61,43 +52,44 @@ public class RaycastRecoilEngine {
         if (state.getCurrentState() == WeaponState.DRAWING) {
             return false;
         }
-        boolean interruptedPrevAnim = false;
-        if (state.getCurrentState() == WeaponState.RELOADING) {
-            if (!plugin.getAnimationEngine().canInterruptReloadForFire(state, weapon)) {
-                return false;
-            }
-            state.interrupt();
-            interruptedPrevAnim = true;
-        }
-
-        if (state.getCurrentState() == WeaponState.INSPECTING) {
-            state.interrupt();
-            interruptedPrevAnim = true;
+        if (state.getCurrentState() == WeaponState.RELOADING && !plugin.getAnimationEngine().canInterruptReloadForFire(state, weapon)) {
+            return false;
         }
 
         FireMode effectiveMode = fireMode != null ? fireMode : state.getFireMode(weapon);
         int baseRate = Math.max(1, weapon.getStats().getFireRateTicks());
-        long fireDelayMs = switch (effectiveMode != null ? effectiveMode : FireMode.AUTO) {
-            case SINGLE -> Math.max(baseRate, 5) * 50L;
-            case SEMI_AUTO -> (baseRate <= 3 ? Math.max(4, baseRate + 2) : baseRate) * 50L;
-            case AUTO -> baseRate * 50L;
+        int requiredTicks = switch (effectiveMode != null ? effectiveMode : FireMode.AUTO) {
+            case SINGLE -> Math.max(baseRate, 5);
+            case SEMI_AUTO -> (baseRate <= 3 ? Math.max(4, baseRate + 2) : baseRate);
+            case AUTO -> baseRate;
         };
+        long fireDelayMs = requiredTicks * 50L;
         long now = System.currentTimeMillis();
-        if (scheduledShot) {
+        int currentTick = Bukkit.getCurrentTick();
+        if (lastSeenServerTick != Integer.MIN_VALUE && currentTick != lastSeenServerTick) {
+            serverTickAdvancing = true;
+        }
+        lastSeenServerTick = currentTick;
+
+        boolean useTickGate = serverTickAdvancing && state.getLastFireTick() >= 0L;
+        if (useTickGate) {
+            if (currentTick - state.getLastFireTick() < requiredTicks) {
+                return false;
+            }
+        } else if (scheduledShot) {
             long minAllowed = Math.max(0L, fireDelayMs - 15L);
             if (now - state.getLastFireTime() < minAllowed) {
-                if (interruptedPrevAnim) {
-                    plugin.getAnimationEngine().restoreCurrentBaseModel(player, weapon);
-                }
                 return false;
             }
         } else if (now - state.getLastFireTime() < fireDelayMs) {
-            if (interruptedPrevAnim) {
-                plugin.getAnimationEngine().restoreCurrentBaseModel(player, weapon);
-            }
             return false;
         }
+
+        if (state.getCurrentState() == WeaponState.RELOADING || state.getCurrentState() == WeaponState.INSPECTING) {
+            state.interrupt();
+        }
         state.setLastFireTime(now);
+        state.setLastFireTick(currentTick);
 
         state.setActiveWeaponId(weapon.getId());
         int clipSize = weapon.getStats().getClipSize();
@@ -136,6 +128,7 @@ public class RaycastRecoilEngine {
         }
 
         int pelletCount = (weapon.getType() == WeaponType.SHOTGUN) ? 8 : 1;
+        int tracerRayCount = computeTracerRayCount(pelletCount);
 
         double baseSpread = weapon.getRecoil().getSpread();
         if (weapon.getType() == WeaponType.SNIPER && !isAds) {
@@ -163,12 +156,14 @@ public class RaycastRecoilEngine {
 
             RayTraceResult result = player.getWorld().rayTrace(eyeLoc, bulletDir, range, FluidCollisionMode.NEVER, true, 0.15, entity -> !entity.equals(player) && entity instanceof LivingEntity living && !living.isDead());
 
-            double rawTracerDist = result != null ? result.getHitPosition().distance(eyeLoc.toVector()) : Math.min(range, 48.0);
-            double maxTracerDist = Math.min(rawTracerDist, 48.0);
-            double tracerStart = isAds ? 2.4 : 1.6;
-            for (double d = tracerStart; d < maxTracerDist; d += 1.6) {
-                Location tracerPoint = eyeLoc.clone().add(bulletDir.clone().multiply(d));
-                player.getWorld().spawnParticle(Particle.CRIT, tracerPoint, 1, 0, 0, 0, 0);
+            if (i < tracerRayCount) {
+                double rawTracerDist = result != null ? result.getHitPosition().distance(eyeLoc.toVector()) : Math.min(range, 48.0);
+                double maxTracerDist = Math.min(rawTracerDist, 48.0);
+                double tracerStart = isAds ? 2.4 : 1.6;
+                for (double d = tracerStart; d < maxTracerDist; d += TRACER_STEP_BLOCKS) {
+                    Location tracerPoint = eyeLoc.clone().add(bulletDir.clone().multiply(d));
+                    player.getWorld().spawnParticle(Particle.CRIT, tracerPoint, 1, 0, 0, 0, 0);
+                }
             }
 
             if (result != null) {
@@ -233,14 +228,71 @@ public class RaycastRecoilEngine {
 
         float deltaYaw = (float) randomYawOffset;
         float deltaPitch = -(float) vRecoil;
-        applyRelativeRecoil(player, deltaYaw, deltaPitch);
+        applyRecoil(player, state, weapon, deltaYaw, deltaPitch);
 
-        plugin.getAnimationEngine().playFireAnimation(player, weapon, isAds, scheduledShot);
+        plugin.getAnimationEngine().playFireAnimation(player, weapon, isAds, scheduledShot, AnimationEngine.computeFireStrength(vRecoil));
         return true;
+    }
+
+    public static int computeTracerRayCount(int pelletCount) {
+        return Math.max(0, Math.min(pelletCount, MAX_SHOTGUN_TRACER_RAYS));
+    }
+
+    public static int countTracerParticlesForShot(WeaponType type, double range, boolean isAds) {
+        int pelletCount = (type == WeaponType.SHOTGUN) ? 8 : 1;
+        int rays = computeTracerRayCount(pelletCount);
+        double maxTracerDist = Math.min(range > 0 ? range : 64.0, 48.0);
+        double tracerStart = isAds ? 2.4 : 1.6;
+        int perRay = 0;
+        for (double d = tracerStart; d < maxTracerDist; d += TRACER_STEP_BLOCKS) {
+            perRay++;
+        }
+        return rays * perRay;
+    }
+
+    public static float[][] computeRecoilSchedule(float totalDeltaYaw, float totalDeltaPitch) {
+        float[][] schedule = new float[RECOIL_STEP_WEIGHTS.length][2];
+        for (int i = 0; i < RECOIL_STEP_WEIGHTS.length; i++) {
+            float weight = RECOIL_STEP_WEIGHTS[i];
+            schedule[i][0] = totalDeltaYaw * weight;
+            schedule[i][1] = totalDeltaPitch * weight;
+        }
+        return schedule;
     }
 
     static float clampDeltaPitch(float currentPitch, float deltaPitch) {
         return Math.max(-90.0f - currentPitch, Math.min(90.0f - currentPitch, deltaPitch));
+    }
+
+    private void applyRecoil(Player player, PlayerWeaponState state, WeaponDefinition weapon, float deltaYaw, float deltaPitch) {
+        if (plugin == null || !plugin.isRecoilSmoothingEnabled()) {
+            applyRelativeRecoil(player, deltaYaw, deltaPitch);
+            return;
+        }
+        float[][] schedule = computeRecoilSchedule(deltaYaw, deltaPitch);
+        applyRelativeRecoil(player, schedule[0][0], schedule[0][1]);
+        final int expectedSlot = player.getInventory() != null ? player.getInventory().getHeldItemSlot() : -1;
+        final String expectedWeaponId = weapon.getId();
+        for (int tick = 1; tick < schedule.length; tick++) {
+            final float stepYaw = schedule[tick][0];
+            final float stepPitch = schedule[tick][1];
+            BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (!player.isOnline() || player.isDead()) {
+                    return;
+                }
+                if (expectedSlot >= 0 && player.getInventory() != null && player.getInventory().getHeldItemSlot() != expectedSlot) {
+                    return;
+                }
+                if (plugin.getWeaponManager() != null && expectedWeaponId != null) {
+                    String heldId = plugin.getWeaponManager().getWeaponId(player.getInventory().getItemInMainHand());
+                    if (heldId == null || !heldId.equalsIgnoreCase(expectedWeaponId)) {
+                        return;
+                    }
+                }
+                applyRelativeRecoil(player, stepYaw, stepPitch);
+            }, tick);
+            state.addRecoilTask(task);
+        }
     }
 
     private void applyRelativeRecoil(Player player, float deltaYaw, float deltaPitch) {
@@ -249,93 +301,11 @@ public class RaycastRecoilEngine {
         if (Math.abs(deltaYaw) < 1e-5f && Math.abs(clampedDeltaPitch) < 1e-5f) {
             return;
         }
-        if (sendRelativeRotationPacket(player, deltaYaw, clampedDeltaPitch)) {
+        if (VersionCompat.sendRelativeRotationPacket(player, deltaYaw, clampedDeltaPitch)) {
             return;
         }
         float curYaw = player.getYaw();
         float targetPitch = Math.max(-90.0f, Math.min(90.0f, curPitch + clampedDeltaPitch));
         player.setRotation(curYaw + deltaYaw, targetPitch);
-    }
-
-    private static boolean sendRelativeRotationPacket(Player player, float deltaYaw, float deltaPitch) {
-        if (!ensureNmsReady()) {
-            return false;
-        }
-        try {
-            Method getHandle = resolveGetHandleMethod(player.getClass());
-            if (getHandle == null) {
-                return false;
-            }
-            Object handle = getHandle.invoke(player);
-            if (handle == null) {
-                return false;
-            }
-            Object conn = nmsConnectionField.get(handle);
-            if (conn == null) {
-                return false;
-            }
-            Object change = nmsPmrCtor.newInstance(nmsVec3Zero, nmsVec3Zero, deltaYaw, deltaPitch);
-            Object packet = nmsPosPacketOfMethod.invoke(null, RECOIL_TELEPORT_ID, change, nmsRelativeFlags);
-            nmsSendPacketMethod.invoke(conn, packet);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private static Method resolveGetHandleMethod(Class<?> playerClass) {
-        if (playerClass == cachedPlayerClass && cachedGetHandleMethod != null) {
-            return cachedGetHandleMethod;
-        }
-        try {
-            Method m = playerClass.getMethod("getHandle");
-            cachedPlayerClass = playerClass;
-            cachedGetHandleMethod = m;
-            return m;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static boolean ensureNmsReady() {
-        if (nmsChecked) {
-            return nmsReady;
-        }
-        synchronized (RaycastRecoilEngine.class) {
-            if (nmsChecked) {
-                return nmsReady;
-            }
-            try {
-                Class<?> vec3Class = Class.forName("net.minecraft.world.phys.Vec3");
-                nmsVec3Zero = vec3Class.getField("ZERO").get(null);
-                Class<?> pmrClass = Class.forName("net.minecraft.world.entity.PositionMoveRotation");
-                nmsPmrCtor = pmrClass.getConstructor(vec3Class, vec3Class, float.class, float.class);
-                Class<?> relativeClass = Class.forName("net.minecraft.world.entity.Relative");
-                EnumSet flags = EnumSet.noneOf((Class) relativeClass);
-                for (Object constant : relativeClass.getEnumConstants()) {
-                    Enum<?> rel = (Enum<?>) constant;
-                    String name = rel.name();
-                    if ("X".equals(name) || "Y".equals(name) || "Z".equals(name)
-                        || "Y_ROT".equals(name) || "X_ROT".equals(name)
-                        || "DELTA_X".equals(name) || "DELTA_Y".equals(name) || "DELTA_Z".equals(name)) {
-                        flags.add(rel);
-                    }
-                }
-                nmsRelativeFlags = Collections.unmodifiableSet(flags);
-                Class<?> packetClass = Class.forName("net.minecraft.network.protocol.Packet");
-                Class<?> posPacketClass = Class.forName("net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket");
-                nmsPosPacketOfMethod = posPacketClass.getMethod("of", int.class, pmrClass, Set.class);
-                Class<?> serverPlayerClass = Class.forName("net.minecraft.server.level.ServerPlayer");
-                nmsConnectionField = serverPlayerClass.getField("connection");
-                nmsSendPacketMethod = nmsConnectionField.getType().getMethod("send", packetClass);
-                nmsReady = true;
-            } catch (Throwable ignored) {
-                nmsReady = false;
-            } finally {
-                nmsChecked = true;
-            }
-            return nmsReady;
-        }
     }
 }

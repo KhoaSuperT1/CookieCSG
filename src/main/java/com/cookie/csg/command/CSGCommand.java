@@ -136,10 +136,76 @@ public class CSGCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage(ChatColor.GREEN + "CookieCSG configurations and weapons reloaded.");
                 return true;
             }
+            case "shader" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage(ChatColor.RED + "Only players can toggle weapon shader visuals.");
+                    return true;
+                }
+                if (!player.hasPermission("cookiecsg.use")) {
+                    player.sendMessage(ChatColor.RED + "You do not have permission to use this command.");
+                    return true;
+                }
+                if (args.length < 2 || args[1].equalsIgnoreCase("status")) {
+                    sendShaderStatus(player);
+                    return true;
+                }
+                String mode = args[1].toLowerCase(Locale.ROOT);
+                if (mode.equals("on")) {
+                    plugin.setShaderEnabledFor(player.getUniqueId(), true);
+                    if (plugin.getAnimationEngine() != null) {
+                        plugin.getAnimationEngine().refreshShaderVisual(player);
+                    }
+                    if (!plugin.isShaderSupportedOnServer()) {
+                        player.sendMessage(ChatColor.YELLOW + "Your shader preference is " + ChatColor.GREEN + "ON" + ChatColor.YELLOW + ", but shaders are " + ChatColor.RED + "AUTO-DISABLED on MC " + resolveServerVersionLabel() + ChatColor.YELLOW + " (vanilla passthrough active).");
+                    } else if (!plugin.isShaderEnabled()) {
+                        player.sendMessage(ChatColor.YELLOW + "Your shader preference is " + ChatColor.GREEN + "ON" + ChatColor.YELLOW + ", but shaders are " + ChatColor.RED + "DISABLED globally" + ChatColor.YELLOW + " by the server.");
+                    } else {
+                        player.sendMessage(ChatColor.GREEN + "Weapon shaders enabled." + ChatColor.GRAY + " (Use /csg shader off for Iris/OptiFine fallback)");
+                    }
+                    return true;
+                }
+                if (mode.equals("off")) {
+                    plugin.setShaderEnabledFor(player.getUniqueId(), false);
+                    if (plugin.getAnimationEngine() != null) {
+                        plugin.getAnimationEngine().refreshShaderVisual(player);
+                    }
+                    player.sendMessage(ChatColor.YELLOW + "Weapon shaders disabled." + ChatColor.GRAY + " Pure vanilla textures active.");
+                    return true;
+                }
+                player.sendMessage(ChatColor.RED + "Usage: /csg shader <on|off|status>");
+                return true;
+            }
             default -> {
                 sendHelp(sender);
                 return true;
             }
+        }
+    }
+
+    private void sendShaderStatus(Player player) {
+        if (!plugin.isShaderSupportedOnServer()) {
+            player.sendMessage(ChatColor.YELLOW + "Weapon shaders: " + ChatColor.RED + "AUTO-DISABLED on MC " + resolveServerVersionLabel() + ChatColor.GRAY + " (vanilla passthrough active)");
+            return;
+        }
+        if (!plugin.isShaderEnabled()) {
+            player.sendMessage(ChatColor.YELLOW + "Weapon shaders: " + ChatColor.RED + "DISABLED globally" + ChatColor.GRAY + " (fallback active)");
+            return;
+        }
+        Boolean override = plugin.getPlayerShaderOverride(player.getUniqueId());
+        boolean effective = plugin.isShaderEnabledFor(player);
+        if (effective) {
+            player.sendMessage(ChatColor.YELLOW + "Weapon shaders: " + ChatColor.GREEN + "ON" + (override == null ? ChatColor.GRAY + " (default)" : ""));
+        } else {
+            player.sendMessage(ChatColor.YELLOW + "Weapon shaders: " + ChatColor.RED + "OFF" + ChatColor.GRAY + (override == null ? " (fallback active, default)" : " (fallback active)"));
+        }
+    }
+
+    private String resolveServerVersionLabel() {
+        try {
+            String ver = Bukkit.getMinecraftVersion();
+            return (ver != null && !ver.isBlank()) ? ver : "this version";
+        } catch (Throwable ignored) {
+            return "this version";
         }
     }
 
@@ -150,13 +216,14 @@ public class CSGCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.YELLOW + "/csg edit <id>" + ChatColor.GRAY + " - Edit weapon directly in GUI");
         sender.sendMessage(ChatColor.YELLOW + "/csg give <player> <id>" + ChatColor.GRAY + " - Give weapon item");
         sender.sendMessage(ChatColor.YELLOW + "/csg list" + ChatColor.GRAY + " - List all weapons");
+        sender.sendMessage(ChatColor.YELLOW + "/csg shader <on|off|status>" + ChatColor.GRAY + " - Toggle core shader visuals");
         sender.sendMessage(ChatColor.YELLOW + "/csg reload" + ChatColor.GRAY + " - Hot-reload weapons from YAML");
     }
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
-            List<String> list = Arrays.asList("editor", "gui", "create", "edit", "give", "list", "reload");
+            List<String> list = Arrays.asList("editor", "gui", "create", "edit", "give", "list", "reload", "shader");
             List<String> filtered = new ArrayList<>();
             for (String s : list) {
                 if (s.startsWith(args[0].toLowerCase())) {
@@ -166,6 +233,16 @@ public class CSGCommand implements CommandExecutor, TabCompleter {
             return filtered;
         }
         if (args.length == 2) {
+            if (args[0].equalsIgnoreCase("shader")) {
+                String pfx = args[1].toLowerCase(Locale.ROOT);
+                List<String> options = new ArrayList<>();
+                for (String opt : List.of("on", "off", "status")) {
+                    if (opt.startsWith(pfx)) {
+                        options.add(opt);
+                    }
+                }
+                return options;
+            }
             if (args[0].equalsIgnoreCase("edit")) {
                 return filterWeaponCompletions(args[1]);
             }

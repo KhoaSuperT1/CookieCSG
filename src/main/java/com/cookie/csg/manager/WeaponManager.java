@@ -1,6 +1,7 @@
 package com.cookie.csg.manager;
 
 import com.cookie.csg.CookieCSGPlugin;
+import com.cookie.csg.compat.VersionCompat;
 import com.cookie.csg.model.FireMode;
 import com.cookie.csg.model.WeaponAds;
 import com.cookie.csg.model.WeaponAnimation;
@@ -180,6 +181,7 @@ public class WeaponManager {
             animation.setReloadEndFrames(yaml.getIntegerList("animation.reload-end-frames"));
             animation.setReloadEndTicks(yaml.getInt("animation.reload-end-ticks", 0));
             animation.setItemModelNamespace(yaml.getString("animation.item-model-namespace", "cookie_csg"));
+            animation.setSingleItemModel(yaml.getBoolean("animation.single-item-model", false));
             ConfigurationSection frameModelsSection = yaml.getConfigurationSection("animation.frame-models");
             if (frameModelsSection != null) {
                 for (String key : frameModelsSection.getKeys(false)) {
@@ -339,6 +341,9 @@ public class WeaponManager {
             }
             if (weapon.getAnimation().getItemModelNamespace() != null && !"cookie_csg".equalsIgnoreCase(weapon.getAnimation().getItemModelNamespace())) {
                 yaml.set("animation.item-model-namespace", weapon.getAnimation().getItemModelNamespace());
+            }
+            if (weapon.getAnimation().isSingleItemModel()) {
+                yaml.set("animation.single-item-model", true);
             }
             if (!weapon.getAnimation().getFrameModels().isEmpty()) {
                 for (Map.Entry<Integer, String> entry : weapon.getAnimation().getFrameModels().entrySet()) {
@@ -616,6 +621,11 @@ public class WeaponManager {
 
             meta.getPersistentDataContainer().set(this.weaponIdKey, PersistentDataType.STRING, weapon.getId());
             item.setItemMeta(meta);
+            if (!weapon.isDefaultMode() && weapon.getAnimation() != null) {
+                int idleCmd = weapon.getAnimation().getIdleModelData();
+                NamespacedKey resolvedModel = resolveItemModel(weapon, idleCmd);
+                VersionCompat.applyDataComponentVisual(item, resolvedModel, idleCmd, null);
+            }
         }
         return item;
     }
@@ -634,9 +644,14 @@ public class WeaponManager {
         String ns = (anim != null && anim.getItemModelNamespace() != null && !anim.getItemModelNamespace().isBlank())
             ? anim.getItemModelNamespace().trim().toLowerCase()
             : "cookie_csg";
-        String key = anim != null
-            ? anim.resolveModelKey(weapon.getId(), weapon.getType(), modelData)
-            : weapon.getId().toLowerCase();
+        String key;
+        if (anim != null && anim.isSingleItemModel()) {
+            key = weapon.getId() != null ? weapon.getId().toLowerCase() : "weapon";
+        } else {
+            key = anim != null
+                ? anim.resolveModelKey(weapon.getId(), weapon.getType(), modelData)
+                : (weapon.getId() != null ? weapon.getId().toLowerCase() : "weapon");
+        }
         String cacheKey = ns + "|" + key;
         NamespacedKey cached = modelKeyCache.get(cacheKey);
         if (cached != null) {
@@ -660,7 +675,20 @@ public class WeaponManager {
         return resolved;
     }
 
+    public ItemStack buildVisualFrameCopy(ItemStack base, WeaponDefinition weapon, int modelData, int[] shaderColors) {
+        if (base == null || base.getType() == Material.AIR || weapon == null) {
+            return null;
+        }
+        ItemStack copy = base.clone();
+        applyWeaponVisual(copy, weapon, modelData, shaderColors);
+        return copy;
+    }
+
     public void applyWeaponVisual(ItemStack item, WeaponDefinition weapon, int modelData) {
+        applyWeaponVisual(item, weapon, modelData, null);
+    }
+
+    public void applyWeaponVisual(ItemStack item, WeaponDefinition weapon, int modelData, int[] shaderColors) {
         if (item == null || item.getType() == Material.AIR || weapon == null) {
             return;
         }
@@ -687,20 +715,27 @@ public class WeaponManager {
             ? !meta.hasItemModel()
             : (meta.hasItemModel() && itemModelKey.equals(meta.getItemModel()));
         boolean hasCooldownMod = hasNoAttackCooldown(meta);
-        if (cmdMatches && modelMatches && !pdcMissing && hasCooldownMod) {
+        boolean hasShaderColors = shaderColors != null && shaderColors.length > 0;
+        boolean existingShaderColors = !hasShaderColors && VersionCompat.hasCustomModelDataColors(item);
+        if (cmdMatches && modelMatches && !pdcMissing && hasCooldownMod && !hasShaderColors && !existingShaderColors) {
             return;
         }
-        if (effectiveCmd > 0) {
-            meta.setCustomModelData(effectiveCmd);
-        } else if (meta.hasCustomModelData()) {
-            meta.setCustomModelData(null);
+        if (!cmdMatches || !modelMatches || pdcMissing || !hasCooldownMod) {
+            if (effectiveCmd > 0) {
+                meta.setCustomModelData(effectiveCmd);
+            } else if (meta.hasCustomModelData()) {
+                meta.setCustomModelData(null);
+            }
+            meta.setItemModel(itemModelKey);
+            if (pdcMissing) {
+                pdc.set(this.weaponIdKey, PersistentDataType.STRING, weapon.getId());
+            }
+            ensureNoAttackCooldown(meta);
+            item.setItemMeta(meta);
         }
-        meta.setItemModel(itemModelKey);
-        if (pdcMissing) {
-            pdc.set(this.weaponIdKey, PersistentDataType.STRING, weapon.getId());
+        if (!weapon.isDefaultMode()) {
+            VersionCompat.applyDataComponentVisual(item, itemModelKey, effectiveCmd, shaderColors);
         }
-        ensureNoAttackCooldown(meta);
-        item.setItemMeta(meta);
     }
 
     private boolean hasNoAttackCooldown(ItemMeta meta) {

@@ -5,11 +5,11 @@
 
     <groupId>com.cookie.csg</groupId>
     <artifactId>CookieCSG</artifactId>
-    <version>1.2</version>
+    <version>1.3</version>
     <packaging>jar</packaging>
 
     <name>CookieCSG</name>
-    <description>Tactical FPS-Style Weapon Animation and Combat Mechanics with In-game GUI Editor for Paper 1.21.4</description>
+    <description>Tactical FPS-Style Weapon Animation and Combat Mechanics with In-game GUI Editor for Paper 1.21.4-26.4</description>
 
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
@@ -40,7 +40,7 @@
     </dependencies>
 
     <build>
-        <finalName>CookieCSG-1.2</finalName>
+        <finalName>CookieCSG-1.3</finalName>
         <defaultGoal>clean package</defaultGoal>
         <resources>
             <resource>

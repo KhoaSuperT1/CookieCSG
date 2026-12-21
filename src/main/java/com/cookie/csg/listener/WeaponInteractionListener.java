@@ -18,6 +18,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
+import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
@@ -416,8 +417,7 @@ public class WeaponInteractionListener implements Listener {
             String weaponId = plugin.getWeaponManager().getWeaponId(newItem);
             WeaponDefinition weapon = plugin.getWeaponManager().getWeapon(weaponId);
             if (weapon != null) {
-                plugin.getAnimationEngine().startDeploy(player, weapon, newItem);
-                player.getInventory().setItem(event.getNewSlot(), newItem);
+                plugin.getAnimationEngine().startDeploy(player, weapon, newItem, event.getNewSlot());
             }
         } else {
             plugin.getAnimationEngine().clearSwingSuppression(player);
@@ -466,7 +466,15 @@ public class WeaponInteractionListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerDeath(PlayerDeathEvent event) {
+        Player player = event.getEntity();
+        plugin.getAdsManager().cleanup(player);
+        plugin.getAnimationEngine().cancelAnimation(player);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onPlayerRespawn(PlayerRespawnEvent event) {
+        plugin.getAdsManager().cleanup(event.getPlayer());
         scheduleHeldWeaponSync(event.getPlayer());
     }
 
