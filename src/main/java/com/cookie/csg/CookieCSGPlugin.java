@@ -31,8 +31,8 @@ public class CookieCSGPlugin extends JavaPlugin {
     private MeleeEngine meleeEngine;
     private AnimationEngine animationEngine;
     private GuiManager guiManager;
-    private boolean rightClickFireForGuns;
-    private boolean holdToAds = true;
+    private boolean rightClickFireForGuns = true;
+    private boolean holdToAds = false;
     private long holdAdsReleaseMs = 350L;
     private boolean packetVisualsEnabled = true;
     private boolean recoilSmoothingEnabled = true;
@@ -247,8 +247,8 @@ public class CookieCSGPlugin extends JavaPlugin {
     }
 
     private void loadControlConfig() {
-        this.rightClickFireForGuns = getConfig().getBoolean("gun-controls.right-click-fire", false);
-        this.holdToAds = getConfig().getBoolean("gun-controls.hold-to-ads", true);
+        this.rightClickFireForGuns = getConfig().getBoolean("gun-controls.right-click-fire", true);
+        this.holdToAds = getConfig().getBoolean("gun-controls.hold-to-ads", false);
         this.holdAdsReleaseMs = Math.max(100L, getConfig().getLong("gun-controls.hold-ads-release-ms", 350L));
         this.packetVisualsEnabled = getConfig().getBoolean("smoothness.packet-visuals", true);
         this.recoilSmoothingEnabled = getConfig().getBoolean("smoothness.recoil-smoothing", true);

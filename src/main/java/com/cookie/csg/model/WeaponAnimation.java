@@ -113,6 +113,16 @@ public class WeaponAnimation {
         return deployModelData;
     }
 
+    public int getFirstDeployModelData() {
+        if (deployFrames != null && !deployFrames.isEmpty() && deployFrames.get(0) > 0) {
+            return deployFrames.get(0);
+        }
+        if (deployModelData > 0) {
+            return deployModelData;
+        }
+        return idleModelData;
+    }
+
     public void setDeployModelData(int deployModelData) {
         this.deployModelData = deployModelData;
         invalidateKeyCache();

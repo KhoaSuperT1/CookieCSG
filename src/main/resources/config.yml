@@ -1,6 +1,6 @@
 gun-controls:
-  right-click-fire: false
-  hold-to-ads: true
+  right-click-fire: true
+  hold-to-ads: false
   hold-ads-release-ms: 350
 smoothness:
   packet-visuals: true

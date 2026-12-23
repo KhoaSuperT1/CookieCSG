@@ -1,5 +1,5 @@
 name: CookieCSG
-version: '1.3'
+version: '1.5.1-hotfix'
 main: com.cookie.csg.CookieCSGPlugin
 api-version: '1.21'
 author: Java-Cookieee

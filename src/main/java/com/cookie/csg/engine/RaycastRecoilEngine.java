@@ -28,6 +28,7 @@ public class RaycastRecoilEngine {
 
     static final int RECOIL_TELEPORT_ID = VersionCompat.RECOIL_TELEPORT_ID;
     public static final double TRACER_STEP_BLOCKS = 3.2;
+    public static final double MAX_TRACER_RANGE = 160.0;
     public static final int MAX_SHOTGUN_TRACER_RAYS = 3;
     private static final float[] RECOIL_STEP_WEIGHTS = {0.55f, 0.30f, 0.15f, -0.12f, -0.08f};
 
@@ -60,7 +61,7 @@ public class RaycastRecoilEngine {
         int baseRate = Math.max(1, weapon.getStats().getFireRateTicks());
         int requiredTicks = switch (effectiveMode != null ? effectiveMode : FireMode.AUTO) {
             case SINGLE -> Math.max(baseRate, 5);
-            case SEMI_AUTO -> (baseRate <= 3 ? Math.max(4, baseRate + 2) : baseRate);
+            case SEMI_AUTO -> baseRate;
             case AUTO -> baseRate;
         };
         long fireDelayMs = requiredTicks * 50L;
@@ -157,12 +158,14 @@ public class RaycastRecoilEngine {
             RayTraceResult result = player.getWorld().rayTrace(eyeLoc, bulletDir, range, FluidCollisionMode.NEVER, true, 0.15, entity -> !entity.equals(player) && entity instanceof LivingEntity living && !living.isDead());
 
             if (i < tracerRayCount) {
-                double rawTracerDist = result != null ? result.getHitPosition().distance(eyeLoc.toVector()) : Math.min(range, 48.0);
-                double maxTracerDist = Math.min(rawTracerDist, 48.0);
+                double effectiveMaxTracer = Math.min(range, MAX_TRACER_RANGE);
+                double rawTracerDist = result != null ? result.getHitPosition().distance(eyeLoc.toVector()) : effectiveMaxTracer;
+                double maxTracerDist = Math.min(rawTracerDist, effectiveMaxTracer);
                 double tracerStart = isAds ? 2.4 : 1.6;
-                for (double d = tracerStart; d < maxTracerDist; d += TRACER_STEP_BLOCKS) {
+                double step = computeTracerStep(maxTracerDist);
+                for (double d = tracerStart; d < maxTracerDist; d += step) {
                     Location tracerPoint = eyeLoc.clone().add(bulletDir.clone().multiply(d));
-                    player.getWorld().spawnParticle(Particle.CRIT, tracerPoint, 1, 0, 0, 0, 0);
+                    spawnParticleForced(player.getWorld(), Particle.CRIT, tracerPoint, 1, 0, 0, 0, 0, null);
                 }
             }
 
@@ -186,7 +189,7 @@ public class RaycastRecoilEngine {
                 } else if (result.getHitBlock() != null) {
                     Block hitBlock = result.getHitBlock();
                     Location blockHitLoc = new Location(hitBlock.getWorld(), hitPos.getX(), hitPos.getY(), hitPos.getZ());
-                    player.getWorld().spawnParticle(Particle.BLOCK, blockHitLoc, 8, 0.1, 0.1, 0.1, hitBlock.getBlockData());
+                    player.getWorld().spawnParticle(Particle.BLOCK, blockHitLoc, 8, 0.1, 0.1, 0.1, 0.0, hitBlock.getBlockData(), true);
                 }
             }
         }
@@ -199,10 +202,10 @@ public class RaycastRecoilEngine {
             Location hitLocation = hitLocationByVictim.get(victim);
             if (hitLocation != null) {
                 if (isHeadshot) {
-                    victim.getWorld().spawnParticle(Particle.CRIT, hitLocation, 20, 0.2, 0.2, 0.2, 0.1);
+                    spawnParticleForced(victim.getWorld(), Particle.CRIT, hitLocation, 20, 0.2, 0.2, 0.2, 0.1, null);
                     player.playSound(player.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1.0f, 1.6f);
                 } else {
-                    victim.getWorld().spawnParticle(Particle.DAMAGE_INDICATOR, hitLocation, 5, 0.1, 0.1, 0.1, 0.05);
+                    spawnParticleForced(victim.getWorld(), Particle.DAMAGE_INDICATOR, hitLocation, 5, 0.1, 0.1, 0.1, 0.05, null);
                 }
             }
         }
@@ -238,16 +241,33 @@ public class RaycastRecoilEngine {
         return Math.max(0, Math.min(pelletCount, MAX_SHOTGUN_TRACER_RAYS));
     }
 
+    public static double computeTracerStep(double maxTracerDist) {
+        return maxTracerDist > 64.0 ? Math.max(TRACER_STEP_BLOCKS, maxTracerDist / 20.0) : TRACER_STEP_BLOCKS;
+    }
+
     public static int countTracerParticlesForShot(WeaponType type, double range, boolean isAds) {
         int pelletCount = (type == WeaponType.SHOTGUN) ? 8 : 1;
         int rays = computeTracerRayCount(pelletCount);
-        double maxTracerDist = Math.min(range > 0 ? range : 64.0, 48.0);
+        double maxTracerDist = Math.min(range > 0 ? range : 64.0, MAX_TRACER_RANGE);
         double tracerStart = isAds ? 2.4 : 1.6;
+        double step = computeTracerStep(maxTracerDist);
         int perRay = 0;
-        for (double d = tracerStart; d < maxTracerDist; d += TRACER_STEP_BLOCKS) {
+        for (double d = tracerStart; d < maxTracerDist; d += step) {
             perRay++;
         }
         return rays * perRay;
+    }
+
+    private static <T> void spawnParticleForced(org.bukkit.World world, Particle particle, Location location, int count, double ox, double oy, double oz, double extra, T data) {
+        try {
+            world.spawnParticle(particle, location, count, ox, oy, oz, extra, data, true);
+        } catch (UnsupportedOperationException | AbstractMethodError ignored) {
+            if (data != null) {
+                world.spawnParticle(particle, location, count, ox, oy, oz, extra, data);
+            } else {
+                world.spawnParticle(particle, location, count, ox, oy, oz, extra);
+            }
+        }
     }
 
     public static float[][] computeRecoilSchedule(float totalDeltaYaw, float totalDeltaPitch) {

@@ -129,6 +129,7 @@ public class AnimationSimulatorTest {
     File standaloneSimDir;
 
     private static FakeScheduler sharedScheduler;
+    private static boolean simulateServerTick = false;
     private static Map<UUID, Player> onlinePlayers;
     private static UnsafeValues unsafeValues;
     private static ItemFactory itemFactory;
@@ -204,6 +205,7 @@ public class AnimationSimulatorTest {
                 new Class<?>[]{Server.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getScheduler" -> sharedScheduler.asBukkitScheduler();
+                    case "getCurrentTick" -> simulateServerTick ? (int) sharedScheduler.currentTick : 0;
                     case "getItemFactory" -> itemFactory;
                     case "getUnsafe" -> unsafeValues;
                     case "getPluginManager" -> pluginManager;
@@ -398,6 +400,7 @@ public class AnimationSimulatorTest {
     @BeforeEach
     void setUp() throws Exception {
         sharedScheduler.reset();
+        simulateServerTick = false;
         onlinePlayers.clear();
 
         Field unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
@@ -705,10 +708,12 @@ public class AnimationSimulatorTest {
             startInspectAndAdvanceTwoFrames(weapon, item);
             switchHotbarSlot(0, 1);
             PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+            int expectedDeployCmd = weapon.getAnimation().getFirstDeployModelData();
+            NamespacedKey expectedDeployModel = weaponManager.resolveItemModel(weapon, expectedDeployCmd);
             assertEquals(WeaponState.IDLE, st.getCurrentState(), id + ": Hotbar switch did not clear INSPECTING state");
-            assertEquals(weapon.getAnimation().getIdleModelData(), getCmd(item), id + ": Hotbar switch left previous slot frozen on inspect CMD");
+            assertEquals(expectedDeployCmd, getCmd(item), id + ": Hotbar switch did not prime previous slot to first deploy CMD");
             assertNotNull(idleModel, id + ": idle ItemModel missing");
-            assertEquals(idleModel, getItemModel(item), id + ": Hotbar switch left previous slot frozen on inspect ItemModel");
+            assertEquals(expectedDeployModel, getItemModel(item), id + ": Hotbar switch did not prime previous slot ItemModel");
         }
     }
 
@@ -783,6 +788,7 @@ public class AnimationSimulatorTest {
                 }
                 assertEquals(weapon.getAnimation().getAdsModelData(), getCmd(item));
 
+                st.setLastAdsInputMs(0L);
                 fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
                 assertFalse(adsManager.isAiming(player), id + ": Toggle-mode second Right-Click did not exit ADS");
                 if (adsOut != null && !adsOut.isEmpty()) {
@@ -1062,10 +1068,12 @@ public class AnimationSimulatorTest {
             switchHotbarSlot(0, 1);
             int soundsAtCancel = playerState.playedSounds.size();
             int actionBarsAtCancel = playerState.actionBars.size();
+            int expectedDeployCmd = weapon.getAnimation().getFirstDeployModelData();
+            NamespacedKey expectedDeployModel = weaponManager.resolveItemModel(weapon, expectedDeployCmd);
             assertEquals(WeaponState.IDLE, st.getCurrentState(), id + ": hotbar cancel mid-reload did not reset state");
-            assertEquals(weapon.getAnimation().getIdleModelData(), getCmd(item), id + ": hotbar cancel mid-reload did not reset CMD");
-            if (idleModel != null) {
-                assertEquals(idleModel, getItemModel(item), id + ": hotbar cancel mid-reload did not reset ItemModel");
+            assertEquals(expectedDeployCmd, getCmd(item), id + ": hotbar cancel mid-reload did not prime first deploy CMD");
+            if (expectedDeployModel != null) {
+                assertEquals(expectedDeployModel, getItemModel(item), id + ": hotbar cancel mid-reload did not prime first deploy ItemModel");
             }
 
             sharedScheduler.advanceTicks(reloadTicks + 10);
@@ -1293,11 +1301,11 @@ public class AnimationSimulatorTest {
     void testGunControlsDefaultAndLegacyToggle() {
         assumePack1();
         YamlConfiguration configYaml = YamlConfiguration.loadConfiguration(new File("src/main/resources/config.yml"));
-        assertFalse(configYaml.getBoolean("gun-controls.right-click-fire", true), "config.yml default gun-controls.right-click-fire must be false");
-        assertTrue(configYaml.getBoolean("gun-controls.hold-to-ads", false), "config.yml default gun-controls.hold-to-ads must be true");
+        assertTrue(configYaml.getBoolean("gun-controls.right-click-fire", false), "config.yml default gun-controls.right-click-fire must be true");
+        assertFalse(configYaml.getBoolean("gun-controls.hold-to-ads", true), "config.yml default gun-controls.hold-to-ads must be false");
         assertEquals(350L, configYaml.getLong("gun-controls.hold-ads-release-ms", 0L), "config.yml default gun-controls.hold-ads-release-ms must be 350");
-        assertFalse(plugin.isRightClickFireForGuns(), "CookieCSGPlugin default isRightClickFireForGuns must be false");
-        assertTrue(plugin.isHoldToAds(), "CookieCSGPlugin default isHoldToAds must be true");
+        assertFalse(plugin.isRightClickFireForGuns(), "Test fixture overrides rightClickFireForGuns to false");
+        assertTrue(plugin.isHoldToAds(), "Test fixture overrides holdToAds to true");
 
         WeaponDefinition ak = weaponManager.getWeapon("ak47");
         ItemStack item = equipWeaponAtSlot0(ak);
@@ -1334,6 +1342,7 @@ public class AnimationSimulatorTest {
         try {
             fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
             assertTrue(adsManager.isAiming(player));
+            st.setLastAdsInputMs(0L);
             fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
             assertFalse(adsManager.isAiming(player));
             assertFalse(st.isAiming());
@@ -1366,9 +1375,11 @@ public class AnimationSimulatorTest {
             assertEquals(WeaponState.FIRING, st.getCurrentState());
             sharedScheduler.advanceTicks(20);
 
+            st.setLastAdsInputMs(0L);
             fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
             assertTrue(adsManager.isAiming(player));
             assertEquals(WeaponState.AIMING_ADS, st.getCurrentState());
+            st.setLastAdsInputMs(0L);
             fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
             assertFalse(adsManager.isAiming(player));
         } finally {
@@ -1688,6 +1699,7 @@ public class AnimationSimulatorTest {
                 fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
                 assertEquals(WeaponState.FIRING, st.getCurrentState());
                 sharedScheduler.stepOneTick();
+                st.setLastAdsInputMs(0L);
                 fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
                 assertFalse(adsManager.isAiming(player), id + ": right-click ADS OFF while ADS-FIRING did not cancel ADS");
                 assertFalse(st.isAiming(), id + ": right-click ADS OFF while ADS-FIRING left state.isAiming() true");
@@ -2128,49 +2140,57 @@ public class AnimationSimulatorTest {
     @Test
     void testSemiAutoFiresSingleRoundAndAutoFiresContinuously() {
         assumePack1();
-        WeaponDefinition m4a1 = weaponManager.getWeapon("csgo_m4a1");
-        equipWeaponAtSlot0(m4a1);
-        PlayerWeaponState st = animationEngine.getState(playerState.uuid);
-        int m4Clip = m4a1.getStats().getClipSize();
-        assertEquals(FireMode.AUTO, st.getFireMode(m4a1));
+        simulateServerTick = true;
+        try {
+            WeaponDefinition m4a1 = weaponManager.getWeapon("csgo_m4a1");
+            equipWeaponAtSlot0(m4a1);
+            PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+            int m4Clip = m4a1.getStats().getClipSize();
+            assertEquals(FireMode.AUTO, st.getFireMode(m4a1));
 
-        fireToggleSneak(true);
-        fireToggleSneak(true);
-        assertEquals(FireMode.SEMI_AUTO, st.getFireMode(m4a1));
+            fireToggleSneak(true);
+            fireToggleSneak(true);
+            assertEquals(FireMode.SEMI_AUTO, st.getFireMode(m4a1));
 
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertEquals(m4Clip - 1, st.getAmmoInClip());
-        sharedScheduler.advanceTicks(10);
-        assertEquals(m4Clip - 1, st.getAmmoInClip(), "SEMI-AUTO mode must fire strictly 1 round per click");
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertEquals(m4Clip - 1, st.getAmmoInClip());
+            sharedScheduler.advanceTicks(10);
+            assertEquals(m4Clip - 3, st.getAmmoInClip(), "SEMI-AUTO mode must fire a 3-round burst per click");
 
-        WeaponDefinition ak = weaponManager.getWeapon("ak47");
-        equipWeaponAtSlot0(ak);
-        st = animationEngine.getState(playerState.uuid);
-        int akClip = ak.getStats().getClipSize();
-        assertEquals(FireMode.AUTO, st.getFireMode(ak));
+            WeaponDefinition ak = weaponManager.getWeapon("ak47");
+            equipWeaponAtSlot0(ak);
+            st = animationEngine.getState(playerState.uuid);
+            int akClip = ak.getStats().getClipSize();
+            assertEquals(FireMode.AUTO, st.getFireMode(ak));
 
-        fireToggleSneak(true);
-        fireToggleSneak(true);
-        assertEquals(FireMode.SEMI_AUTO, st.getFireMode(ak));
-        st.setLastFireTime(0L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        st.setLastFireTime(0L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        sharedScheduler.advanceTicks(10);
-        assertEquals(akClip - 2, st.getAmmoInClip(), "SEMI-AUTO mode must never schedule auto-fill shots");
+            fireToggleSneak(true);
+            fireToggleSneak(true);
+            assertEquals(FireMode.SEMI_AUTO, st.getFireMode(ak));
+            st.setLastFireTime(0L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            sharedScheduler.advanceTicks(12);
+            assertEquals(akClip - 3, st.getAmmoInClip(), "SEMI-AUTO mode must stop after its burst count");
+            st.clearBurstLock();
+            st.setLastFireTime(0L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            sharedScheduler.advanceTicks(12);
+            assertEquals(akClip - 6, st.getAmmoInClip(), "Second SEMI-AUTO burst must fire 3 more rounds");
 
-        fireToggleSneak(true);
-        fireToggleSneak(true);
-        assertEquals(FireMode.AUTO, st.getFireMode(ak));
-        st.setAmmoInClip(ak.getId(), akClip);
-        st.setLastFireTime(0L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        sharedScheduler.advanceTicks(3);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        sharedScheduler.advanceTicks(2);
-        assertTrue(st.getAmmoInClip() < akClip - 2, "AUTO mode continuous spray must fire additional rounds");
+            fireToggleSneak(true);
+            fireToggleSneak(true);
+            assertEquals(FireMode.AUTO, st.getFireMode(ak));
+            st.setAmmoInClip(ak.getId(), akClip);
+            st.setLastFireTime(0L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            st.setLastFireTime(System.currentTimeMillis() - 150L);
+            sharedScheduler.advanceTicks(3);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            st.setLastFireTime(System.currentTimeMillis() - 150L);
+            sharedScheduler.advanceTicks(2);
+            assertTrue(st.getAmmoInClip() < akClip - 2, "AUTO mode continuous spray must fire additional rounds");
+        } finally {
+            simulateServerTick = false;
+        }
     }
 
     @Test
@@ -2571,6 +2591,7 @@ public class AnimationSimulatorTest {
         float turnedYaw = 135.0f;
         float turnedPitch = 18.0f;
         player.setRotation(turnedYaw, turnedPitch);
+        st.clearBurstLock();
         st.setLastFireTime(0L);
         fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
         assertEquals(0, playerState.teleportCalls);
@@ -2580,18 +2601,21 @@ public class AnimationSimulatorTest {
         assertTrue(playerState.pitch < turnedPitch && playerState.pitch > 15.0f, "Pitch recoil must apply relative to turned pitch");
 
         player.setRotation(0.0f, -89.8f);
+        st.clearBurstLock();
         st.setLastFireTime(0L);
         fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
         assertEquals(0, playerState.teleportCalls);
         assertEquals(-90.0f, playerState.pitch, 1e-4f);
 
         player.setRotation(0.0f, -90.0f);
+        st.clearBurstLock();
         st.setLastFireTime(0L);
         fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
         assertEquals(0, playerState.teleportCalls);
         assertTrue(playerState.pitch >= -90.0f && playerState.pitch <= 90.0f);
 
         player.setRotation(0.0f, 90.0f);
+        st.clearBurstLock();
         st.setLastFireTime(0L);
         fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
         assertEquals(0, playerState.teleportCalls);
@@ -2684,72 +2708,263 @@ public class AnimationSimulatorTest {
     @Test
     void testFireModesAutoAndSemiAutoDistinctBehavior() {
         assumePack1();
-        WeaponDefinition m4a1 = weaponManager.getWeapon("csgo_m4a1");
-        assertNotNull(m4a1);
-        equipWeaponAtSlot0(m4a1);
-        PlayerWeaponState st = animationEngine.getState(playerState.uuid);
-        int clip = m4a1.getStats().getClipSize();
+        simulateServerTick = true;
+        try {
+            WeaponDefinition m4a1 = weaponManager.getWeapon("csgo_m4a1");
+            assertNotNull(m4a1);
+            equipWeaponAtSlot0(m4a1);
+            PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+            int clip = m4a1.getStats().getClipSize();
 
-        fireToggleSneak(true);
-        fireToggleSneak(true);
-        assertEquals(FireMode.SEMI_AUTO, st.getFireMode(m4a1));
+            fireToggleSneak(true);
+            fireToggleSneak(true);
+            assertEquals(FireMode.SEMI_AUTO, st.getFireMode(m4a1));
 
-        st.setLastFireTime(0L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertEquals(clip - 1, st.getAmmoInClip());
-        assertNull(st.getAutoFireTask());
-        sharedScheduler.advanceTicks(10);
-        assertEquals(clip - 1, st.getAmmoInClip(), "SEMI-AUTO mode must fire strictly 1 shot");
+            st.setLastFireTime(0L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertEquals(clip - 1, st.getAmmoInClip());
+            assertNull(st.getAutoFireTask());
+            assertNotNull(st.getBurstFireTask());
+            sharedScheduler.advanceTicks(10);
+            assertEquals(clip - 3, st.getAmmoInClip(), "SEMI-AUTO mode must fire a 3-round burst");
 
-        st.setLastFireTime(System.currentTimeMillis() - 100L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertEquals(clip - 1, st.getAmmoInClip(), "SEMI-AUTO mode must enforce semi-auto cadence");
+            st.setLastFireTime(System.currentTimeMillis() - 100L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertEquals(clip - 3, st.getAmmoInClip(), "SEMI-AUTO mode must enforce burst lock");
 
-        st.setLastFireTime(System.currentTimeMillis() - 250L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertEquals(clip - 2, st.getAmmoInClip());
+            st.clearBurstLock();
+            st.setLastFireTime(System.currentTimeMillis() - 250L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertEquals(clip - 4, st.getAmmoInClip());
+            sharedScheduler.advanceTicks(10);
+            assertEquals(clip - 6, st.getAmmoInClip());
 
-        fireToggleSneak(true);
-        fireToggleSneak(true);
-        assertEquals(FireMode.AUTO, st.getFireMode(m4a1));
+            fireToggleSneak(true);
+            fireToggleSneak(true);
+            assertEquals(FireMode.AUTO, st.getFireMode(m4a1));
 
-        st.setAmmoInClip(m4a1.getId(), clip);
-        st.setLastFireTime(0L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertEquals(clip - 1, st.getAmmoInClip());
-        BukkitTask autoRunner = st.getAutoFireTask();
-        assertNotNull(autoRunner);
-        assertFalse(autoRunner.isCancelled());
+            st.setAmmoInClip(m4a1.getId(), clip);
+            st.setLastFireTime(0L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertEquals(clip - 1, st.getAmmoInClip());
+            BukkitTask autoRunner = st.getAutoFireTask();
+            assertNotNull(autoRunner);
+            assertFalse(autoRunner.isCancelled());
 
-        sharedScheduler.stepOneTick();
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
-        assertSame(autoRunner, st.getAutoFireTask(), "AUTO mode must maintain uninterrupted continuous runner");
-        assertEquals(clip - 1, st.getAmmoInClip(), "Off-phase AUTO click must not fire off-cadence shot");
+            sharedScheduler.stepOneTick();
+            st.setLastFireTime(System.currentTimeMillis() - 150L);
+            fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
+            assertSame(autoRunner, st.getAutoFireTask(), "AUTO mode must maintain uninterrupted continuous runner");
+            assertEquals(clip - 1, st.getAmmoInClip(), "Off-phase AUTO click must not fire off-cadence shot");
 
-        sharedScheduler.stepOneTick();
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        sharedScheduler.stepOneTick();
-        assertEquals(clip - 2, st.getAmmoInClip(), "AUTO runner must fire on original tick phase without resetting");
-
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        sharedScheduler.stepOneTick();
-        assertEquals(clip - 2, st.getAmmoInClip());
-        st.setLastFireTime(System.currentTimeMillis() - 150L);
-        sharedScheduler.stepOneTick();
-        assertEquals(clip - 3, st.getAmmoInClip());
-
-        int step = Math.max(1, m4a1.getStats().getFireRateTicks());
-        int windowTicks = Math.max(5, step * 2 + 2);
-        for (int t = 0; t <= windowTicks + 2; t++) {
+            sharedScheduler.stepOneTick();
             st.setLastFireTime(System.currentTimeMillis() - 150L);
             sharedScheduler.stepOneTick();
+            assertEquals(clip - 2, st.getAmmoInClip(), "AUTO runner must fire on original tick phase without resetting");
+
+            st.setLastFireTime(System.currentTimeMillis() - 150L);
+            sharedScheduler.stepOneTick();
+            assertEquals(clip - 2, st.getAmmoInClip());
+            st.setLastFireTime(System.currentTimeMillis() - 150L);
+            sharedScheduler.stepOneTick();
+            assertEquals(clip - 3, st.getAmmoInClip());
+
+            int step = Math.max(1, m4a1.getStats().getFireRateTicks());
+            int windowTicks = Math.max(6, step * 2 + 2);
+            for (int t = 0; t <= windowTicks + 2; t++) {
+                st.setLastFireTime(System.currentTimeMillis() - 150L);
+                sharedScheduler.stepOneTick();
+            }
+            assertTrue(autoRunner.isCancelled());
+            assertNull(st.getAutoFireTask());
+            int settledAmmo = st.getAmmoInClip();
+            sharedScheduler.advanceTicks(6);
+            assertEquals(settledAmmo, st.getAmmoInClip());
+        } finally {
+            simulateServerTick = false;
         }
-        assertTrue(autoRunner.isCancelled());
-        assertNull(st.getAutoFireTask());
-        int settledAmmo = st.getAmmoInClip();
-        sharedScheduler.advanceTicks(6);
-        assertEquals(settledAmmo, st.getAmmoInClip());
+    }
+
+    @Test
+    void testLongRangeTracerReachesFullSniperRange() {
+        assertTrue(com.cookie.csg.engine.RaycastRecoilEngine.MAX_TRACER_RANGE >= 128.0);
+        double sniperStep = com.cookie.csg.engine.RaycastRecoilEngine.computeTracerStep(128.0);
+        assertTrue(sniperStep > com.cookie.csg.engine.RaycastRecoilEngine.TRACER_STEP_BLOCKS);
+        int sniperTracers = com.cookie.csg.engine.RaycastRecoilEngine.countTracerParticlesForShot(WeaponType.SNIPER, 128.0, true);
+        int shortTracers = com.cookie.csg.engine.RaycastRecoilEngine.countTracerParticlesForShot(WeaponType.RIFLE, 48.0, true);
+        assertTrue(sniperTracers >= 18);
+        assertTrue(sniperTracers > shortTracers);
+        double furthest = 2.4 + (sniperTracers - 1) * sniperStep;
+        assertTrue(furthest > 110.0 && furthest < 128.0);
+    }
+
+    @Test
+    void testRightClickAutoContinuousSprayAndRelease() {
+        assumePack1();
+        simulateServerTick = true;
+        plugin.setRightClickFireForGuns(true);
+        plugin.setHoldToAds(false);
+        try {
+            WeaponDefinition ak = weaponManager.getWeapon("ak47");
+            equipWeaponAtSlot0(ak);
+            PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+            int clip = ak.getStats().getClipSize();
+            assertEquals(FireMode.AUTO, st.getFireMode(ak));
+
+            fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+            for (int tick = 1; tick <= 24; tick++) {
+                if (tick % 4 == 0) {
+                    fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+                }
+                sharedScheduler.stepOneTick();
+            }
+            assertTrue(st.getAmmoInClip() <= clip - 10, "Right-click hold in AUTO must sustain continuous spray, got remaining " + st.getAmmoInClip());
+
+            int atRelease = st.getAmmoInClip();
+            sharedScheduler.advanceTicks(20);
+            assertNull(st.getAutoFireTask());
+            assertTrue(st.getAmmoInClip() <= atRelease);
+            int settled = st.getAmmoInClip();
+            sharedScheduler.advanceTicks(10);
+            assertEquals(settled, st.getAmmoInClip(), "No shots may fire after releasing right-click");
+        } finally {
+            simulateServerTick = false;
+            plugin.setRightClickFireForGuns(false);
+            plugin.setHoldToAds(true);
+        }
+    }
+
+    @Test
+    void testSemiAutoConsistentBurstAndSingleOneRound() {
+        assumePack1();
+        plugin.setRightClickFireForGuns(true);
+        plugin.setHoldToAds(false);
+        try {
+            String[] burstGuns = {"ak47", "csgo_m4a1", "deagle", "dual_berettas"};
+            for (String id : burstGuns) {
+                setUpQuietly();
+                simulateServerTick = true;
+                plugin.setRightClickFireForGuns(true);
+                plugin.setHoldToAds(false);
+                WeaponDefinition weapon = weaponManager.getWeapon(id);
+                assertNotNull(weapon);
+                equipWeaponAtSlot0(weapon);
+                PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+                st.setFireMode(weapon.getId(), FireMode.SEMI_AUTO);
+                int clip = weapon.getStats().getClipSize();
+                int expectedBurst = Math.max(2, weapon.getStats().getBurstCount());
+
+                fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+                sharedScheduler.advanceTicks(expectedBurst * Math.max(1, weapon.getStats().getFireRateTicks()) + 6);
+                assertEquals(clip - expectedBurst, st.getAmmoInClip(), id + ": SEMI-AUTO must fire exact burst count");
+            }
+
+            String[] singleGuns = {"awp", "taurus500"};
+            for (String id : singleGuns) {
+                setUpQuietly();
+                simulateServerTick = true;
+                plugin.setRightClickFireForGuns(true);
+                plugin.setHoldToAds(false);
+                WeaponDefinition weapon = weaponManager.getWeapon(id);
+                assertNotNull(weapon);
+                equipWeaponAtSlot0(weapon);
+                PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+                assertEquals(FireMode.SINGLE, st.getFireMode(weapon));
+                int clip = weapon.getStats().getClipSize();
+
+                fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+                sharedScheduler.advanceTicks(20);
+                assertEquals(clip - 1, st.getAmmoInClip(), id + ": SINGLE mode must fire strictly 1 round");
+            }
+        } finally {
+            simulateServerTick = false;
+            plugin.setRightClickFireForGuns(false);
+            plugin.setHoldToAds(true);
+        }
+    }
+
+    @Test
+    void testToggleAdsRisingEdgeHoldLatchNoFlicker() {
+        assumePack1();
+        plugin.setRightClickFireForGuns(false);
+        plugin.setHoldToAds(false);
+        try {
+            WeaponDefinition ak = weaponManager.getWeapon("ak47");
+            equipWeaponAtSlot0(ak);
+            PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+
+            fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+            assertTrue(adsManager.isAiming(player));
+
+            for (int i = 0; i < 4; i++) {
+                fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+                assertTrue(adsManager.isAiming(player), "Held ADS repeat must not flicker off");
+            }
+
+            st.setLastAdsInputMs(System.currentTimeMillis() - WeaponInteractionListener.ADS_HOLD_REPEAT_WINDOW_MS - 50L);
+            fireInteract(Action.RIGHT_CLICK_AIR, EquipmentSlot.HAND);
+            assertFalse(adsManager.isAiming(player), "Fresh click after release must toggle ADS off");
+        } finally {
+            plugin.setRightClickFireForGuns(false);
+            plugin.setHoldToAds(true);
+        }
+    }
+
+    @Test
+    void testSyncedMultiCueAudioInspectAndReloadCancel() throws Exception {
+        File hostWeaponsDir = new File("test_host_1.21.4/plugins/CookieCSG/weapons");
+        if (!hostWeaponsDir.isDirectory()) {
+            return;
+        }
+        WeaponManager hostManager = new WeaponManager(hostWeaponsDir);
+        hostManager.loadWeapons();
+        WeaponDefinition ak = hostManager.getWeapon("ak47");
+        assertNotNull(ak);
+        assertFalse(ak.getAudio().getInspectSounds().isEmpty());
+        assertFalse(ak.getAudio().getReloadSounds().isEmpty());
+        assertFalse(ak.getAudio().getReloadTacticalSounds().isEmpty());
+
+        equipWeaponAtSlot0(ak);
+        PlayerWeaponState st = animationEngine.getState(playerState.uuid);
+        playerState.playedSounds.clear();
+        fireSwapHand();
+        assertEquals(WeaponState.INSPECTING, st.getCurrentState());
+        assertEquals(1, playerState.playedSounds.size());
+        sharedScheduler.advanceTicks(40);
+        assertTrue(playerState.playedSounds.size() >= 2, "Synced inspect audio must play follow-up cues");
+        fireSwapHand();
+        int countAfterCancel = playerState.playedSounds.size();
+        sharedScheduler.advanceTicks(150);
+        assertEquals(countAfterCancel, playerState.playedSounds.size(), "Cancelled inspect must not emit orphan audio cues");
+
+        playerState.playedSounds.clear();
+        st.setAmmoInClip(ak.getId(), 0);
+        fireShiftFReload();
+        assertEquals(WeaponState.RELOADING, st.getCurrentState());
+        sharedScheduler.advanceTicks(ak.getStats().getReloadTicks() + 5);
+        assertTrue(playerState.playedSounds.size() >= 3, "Synced empty reload must play clipout, clipin, and bolt cues");
+    }
+
+    @Test
+    void testUnselectedHotbarWeaponsPrimedToFirstDeploy() {
+        assumePack1();
+        WeaponDefinition ak = weaponManager.getWeapon("ak47");
+        WeaponDefinition deagle = weaponManager.getWeapon("deagle");
+        assertNotNull(ak);
+        assertNotNull(deagle);
+        ItemStack akItem = weaponManager.buildItemStack(ak);
+        ItemStack deagleItem = weaponManager.buildItemStack(deagle);
+        playerState.inventorySlots[0] = akItem;
+        playerState.inventorySlots[1] = deagleItem;
+        playerState.heldSlot = 0;
+
+        animationEngine.syncHeldWeaponState(player);
+        assertEquals(ak.getAnimation().getIdleModelData(), getCmd(akItem));
+        assertEquals(deagle.getAnimation().getFirstDeployModelData(), getCmd(deagleItem));
+
+        switchHotbarSlot(0, 1);
+        assertEquals(ak.getAnimation().getFirstDeployModelData(), getCmd(akItem));
+        assertEquals(deagle.getAnimation().getFirstDeployModelData(), getCmd(deagleItem));
     }
 
     private static int effectiveReloadDurationTicks(WeaponDefinition weapon, int ammoInClip) {

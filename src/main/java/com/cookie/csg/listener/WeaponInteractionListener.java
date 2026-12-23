@@ -38,6 +38,7 @@ import java.util.List;
 public class WeaponInteractionListener implements Listener {
 
     public static final long DOUBLE_SHIFT_WINDOW_MS = 400L;
+    public static final long ADS_HOLD_REPEAT_WINDOW_MS = 320L;
 
     private final CookieCSGPlugin plugin;
 
@@ -185,17 +186,35 @@ public class WeaponInteractionListener implements Listener {
         FireMode mode = state.getFireMode(weapon);
         boolean isAds = plugin.getAdsManager().isAiming(player);
 
-        if (mode == FireMode.SINGLE || mode == FireMode.SEMI_AUTO) {
+        if (mode == FireMode.SINGLE) {
             state.cancelAutoFire();
             state.setLastRightClickMs(0L);
             state.setLastFireClickMs(0L);
-            plugin.getRecoilEngine().executeFire(player, weapon, isAds, mode, false);
+            plugin.getRecoilEngine().executeFire(player, weapon, isAds, FireMode.SINGLE, false);
+            return;
+        }
+
+        if (mode == FireMode.SEMI_AUTO) {
+            long now = System.currentTimeMillis();
+            if (now < state.getBurstLockUntilMs()) {
+                return;
+            }
+            state.cancelAutoFire();
+            int burstCount = Math.max(2, weapon.getStats() != null ? weapon.getStats().getBurstCount() : 3);
+            int burstStep = Math.max(1, weapon.getStats() != null ? weapon.getStats().getFireRateTicks() : 2);
+            boolean firstFired = plugin.getRecoilEngine().executeFire(player, weapon, isAds, FireMode.SEMI_AUTO, false);
+            if (!firstFired) {
+                return;
+            }
+            long lockMs = (long) (burstCount * burstStep + Math.max(3, burstStep + 1)) * 50L;
+            state.setBurstLockUntilMs(now + lockMs);
+            startBurstFire(player, weapon, state, burstCount - 1, burstStep);
             return;
         }
 
         long now = System.currentTimeMillis();
         int step = Math.max(1, weapon.getStats() != null ? weapon.getStats().getFireRateTicks() : 2);
-        int windowTicks = (allowAutoFill && plugin.isRightClickFireForGuns()) ? Math.max(6, step + 4) : Math.max(5, step * 2 + 2);
+        int windowTicks = (allowAutoFill && plugin.isRightClickFireForGuns()) ? Math.max(8, step + 6) : Math.max(6, step * 2 + 2);
         state.setAutoFireRemainingTicks(windowTicks);
         BukkitTask existingAuto = state.getAutoFireTask();
         if (existingAuto != null && !existingAuto.isCancelled() && weapon.getId().equalsIgnoreCase(state.getActiveWeaponId())) {
@@ -218,6 +237,52 @@ public class WeaponInteractionListener implements Listener {
         }
     }
 
+    private void startBurstFire(Player player, WeaponDefinition weapon, PlayerWeaponState state, int extraShots, int stepTicks) {
+        if (extraShots <= 0) {
+            return;
+        }
+        int step = Math.max(1, stepTicks);
+        String expectedWeaponId = weapon.getId();
+        int clipSize = weapon.getStats() != null ? weapon.getStats().getClipSize() : 0;
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            private int remaining = extraShots;
+
+            @Override
+            public void run() {
+                if (!player.isOnline()) {
+                    state.cancelBurstFire();
+                    return;
+                }
+                ItemStack held = player.getInventory().getItemInMainHand();
+                String curId = plugin.getWeaponManager().getWeaponId(held);
+                if (curId == null || !curId.equalsIgnoreCase(expectedWeaponId)) {
+                    state.cancelBurstFire();
+                    return;
+                }
+                WeaponState cur = state.getCurrentState();
+                if (cur == WeaponState.DRAWING || cur == WeaponState.RELOADING || cur == WeaponState.INSPECTING) {
+                    state.cancelBurstFire();
+                    return;
+                }
+                if (state.getFireMode(weapon) != FireMode.SEMI_AUTO) {
+                    state.cancelBurstFire();
+                    return;
+                }
+                if (state.getAmmoInClip(weapon.getId(), clipSize) <= 0) {
+                    state.cancelBurstFire();
+                    return;
+                }
+                boolean curAds = plugin.getAdsManager().isAiming(player);
+                plugin.getRecoilEngine().executeFire(player, weapon, curAds, FireMode.SEMI_AUTO, true);
+                remaining--;
+                if (remaining <= 0) {
+                    state.cancelBurstFire();
+                }
+            }
+        }, step, step);
+        state.setBurstFireTask(task);
+    }
+
     private void startContinuousAutoFire(Player player, WeaponDefinition weapon, PlayerWeaponState state, int stepTicks) {
         int step = Math.max(1, stepTicks);
         String expectedWeaponId = weapon.getId();
@@ -235,6 +300,10 @@ public class WeaponInteractionListener implements Listener {
             }
             WeaponState cur = state.getCurrentState();
             if (cur == WeaponState.DRAWING || cur == WeaponState.RELOADING || cur == WeaponState.INSPECTING) {
+                state.cancelAutoFire();
+                return;
+            }
+            if (state.getFireMode(weapon) != FireMode.AUTO) {
                 state.cancelAutoFire();
                 return;
             }
@@ -277,6 +346,12 @@ public class WeaponInteractionListener implements Listener {
         if (useHold) {
             plugin.getAdsManager().handleHoldAdsPulse(player, weapon);
         } else {
+            long now = System.currentTimeMillis();
+            long prev = state.getLastAdsInputMs();
+            state.setLastAdsInputMs(now);
+            if (prev > 0L && (now - prev) <= ADS_HOLD_REPEAT_WINDOW_MS) {
+                return;
+            }
             plugin.getAdsManager().toggleAds(player, weapon);
         }
     }
@@ -381,6 +456,7 @@ public class WeaponInteractionListener implements Listener {
             if (state != null) {
                 state.setLastSneakPressMs(0L);
                 state.setLastFireClickMs(0L);
+                state.setLastAdsInputMs(0L);
                 state.resetSprayState();
             }
             if (!plugin.getWeaponManager().isWeapon(held)) {
@@ -399,6 +475,7 @@ public class WeaponInteractionListener implements Listener {
         if (heldState != null) {
             heldState.setLastSneakPressMs(0L);
             heldState.setLastFireClickMs(0L);
+            heldState.setLastAdsInputMs(0L);
             heldState.resetSprayState();
         }
 
@@ -406,7 +483,7 @@ public class WeaponInteractionListener implements Listener {
         if (plugin.getWeaponManager().isWeapon(previousItem)) {
             WeaponDefinition previousWeapon = plugin.getWeaponManager().getWeapon(previousItem);
             if (previousWeapon != null) {
-                plugin.getAnimationEngine().resetIdleModel(previousItem, previousWeapon);
+                plugin.getAnimationEngine().primeHolsteredModel(previousItem, previousWeapon);
                 player.getInventory().setItem(event.getPreviousSlot(), previousItem);
             }
         }
@@ -441,6 +518,7 @@ public class WeaponInteractionListener implements Listener {
                 }
             }
         }
+        plugin.getAnimationEngine().primeUnselectedHotbarWeapons(player, player.getInventory().getHeldItemSlot());
     }
 
     @EventHandler

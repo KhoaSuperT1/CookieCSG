@@ -262,8 +262,13 @@ public class WeaponManager {
             yaml.getString("audio.backstab", ""),
             yaml.getString("audio.shield-break", "")
         );
+        audio.setReloadClipOutTick(yaml.getInt("audio.reload-clip-out-tick", 0));
         audio.setReloadClipInTick(yaml.getInt("audio.reload-clip-in-tick", -1));
         audio.setReloadBoltTick(yaml.getInt("audio.reload-bolt-tick", -1));
+        audio.setInspectSounds(parseSoundCues(yaml.getStringList("audio.inspect-sounds")));
+        audio.setReloadSounds(parseSoundCues(yaml.getStringList("audio.reload-sounds")));
+        audio.setReloadTacticalSounds(parseSoundCues(yaml.getStringList("audio.reload-tactical-sounds")));
+        audio.setDeploySounds(parseSoundCues(yaml.getStringList("audio.deploy-sounds")));
 
         WeaponDefinition def = new WeaponDefinition(id, displayName, type, material, animation, stats, ads, recoil, audio);
         def.setMode(mode);
@@ -402,11 +407,26 @@ public class WeaponManager {
         yaml.set("audio.empty", weapon.getAudio().getEmpty());
         yaml.set("audio.backstab", weapon.getAudio().getBackstab());
         yaml.set("audio.shield-break", weapon.getAudio().getShieldBreak());
+        if (weapon.getAudio().getReloadClipOutTick() > 0) {
+            yaml.set("audio.reload-clip-out-tick", weapon.getAudio().getReloadClipOutTick());
+        }
         if (weapon.getAudio().getReloadClipInTick() >= 0) {
             yaml.set("audio.reload-clip-in-tick", weapon.getAudio().getReloadClipInTick());
         }
         if (weapon.getAudio().getReloadBoltTick() >= 0) {
             yaml.set("audio.reload-bolt-tick", weapon.getAudio().getReloadBoltTick());
+        }
+        if (!weapon.getAudio().getInspectSounds().isEmpty()) {
+            yaml.set("audio.inspect-sounds", serializeSoundCues(weapon.getAudio().getInspectSounds()));
+        }
+        if (!weapon.getAudio().getReloadSounds().isEmpty()) {
+            yaml.set("audio.reload-sounds", serializeSoundCues(weapon.getAudio().getReloadSounds()));
+        }
+        if (!weapon.getAudio().getReloadTacticalSounds().isEmpty()) {
+            yaml.set("audio.reload-tactical-sounds", serializeSoundCues(weapon.getAudio().getReloadTacticalSounds()));
+        }
+        if (!weapon.getAudio().getDeploySounds().isEmpty()) {
+            yaml.set("audio.deploy-sounds", serializeSoundCues(weapon.getAudio().getDeploySounds()));
         }
 
         try {
@@ -780,6 +800,33 @@ public class WeaponManager {
             );
         }
         meta.addItemFlags(ItemFlag.HIDE_ATTRIBUTES);
+    }
+
+    private static List<WeaponAudio.SoundCue> parseSoundCues(List<String> rawCues) {
+        List<WeaponAudio.SoundCue> cues = new ArrayList<>();
+        if (rawCues == null) {
+            return cues;
+        }
+        for (String raw : rawCues) {
+            WeaponAudio.SoundCue parsed = WeaponAudio.SoundCue.parse(raw);
+            if (parsed != null) {
+                cues.add(parsed);
+            }
+        }
+        return cues;
+    }
+
+    private static List<String> serializeSoundCues(List<WeaponAudio.SoundCue> cues) {
+        List<String> serialized = new ArrayList<>();
+        if (cues == null) {
+            return serialized;
+        }
+        for (WeaponAudio.SoundCue cue : cues) {
+            if (cue != null) {
+                serialized.add(cue.serialize());
+            }
+        }
+        return serialized;
     }
 
     public static String resolveSoundKey(String rawSound) {

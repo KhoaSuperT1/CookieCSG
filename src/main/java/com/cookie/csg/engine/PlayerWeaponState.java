@@ -29,6 +29,8 @@ public class PlayerWeaponState {
     private long lastInteractEntityMs;
     private long lastDamageEntityMs;
     private BukkitTask autoFireTask;
+    private BukkitTask burstFireTask;
+    private long lastAdsInputMs;
     private int meleeComboStep;
     private long lastMeleeAttackMs;
     private boolean swingSuppressed;
@@ -65,6 +67,8 @@ public class PlayerWeaponState {
         this.lastInteractEntityMs = 0L;
         this.lastDamageEntityMs = 0L;
         this.autoFireTask = null;
+        this.burstFireTask = null;
+        this.lastAdsInputMs = 0L;
         this.meleeComboStep = 0;
         this.lastMeleeAttackMs = 0L;
         this.fireModeByWeapon = new HashMap<>();
@@ -325,8 +329,35 @@ public class PlayerWeaponState {
         this.autoFireRemainingTicks = 0;
     }
 
+    public BukkitTask getBurstFireTask() {
+        return burstFireTask;
+    }
+
+    public void setBurstFireTask(BukkitTask burstFireTask) {
+        if (this.burstFireTask != null && !this.burstFireTask.isCancelled() && this.burstFireTask != burstFireTask) {
+            this.burstFireTask.cancel();
+        }
+        this.burstFireTask = burstFireTask;
+    }
+
+    public void cancelBurstFire() {
+        if (this.burstFireTask != null && !this.burstFireTask.isCancelled()) {
+            this.burstFireTask.cancel();
+        }
+        this.burstFireTask = null;
+    }
+
+    public long getLastAdsInputMs() {
+        return lastAdsInputMs;
+    }
+
+    public void setLastAdsInputMs(long lastAdsInputMs) {
+        this.lastAdsInputMs = Math.max(0L, lastAdsInputMs);
+    }
+
     public void cancelAutoFire() {
         cancelAutoFireTaskOnly();
+        cancelBurstFire();
         this.burstLockUntilMs = 0L;
     }
 

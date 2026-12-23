@@ -281,3 +281,16 @@ audio:
   shield-break: item.shield.break
   reload-clip-in-tick: 22
   reload-bolt-tick: 39
+  inspect-sounds:
+  - "0:csgo.weapon.p1911.inspect:1.0:1.0"
+  - "24:csgo.weapon.p1911.boltpull:0.5:1.0"
+  - "56:csgo.weapon.aim.out:0.45:0.95"
+  - "77:csgo.weapon.aim.out:0.4:0.95"
+  reload-sounds:
+  - "0:csgo.weapon.p1911.clipout:1.0:1.0"
+  - "22:csgo.weapon.p1911.clipin:1.0:1.0"
+  - "39:csgo.weapon.p1911.boltpull:1.0:1.0"
+  reload-tactical-sounds:
+  - "0:csgo.weapon.p1911.clipout:1.0:1.0"
+  - "18:csgo.weapon.p1911.clipin:1.0:1.0"
+  - "35:csgo.weapon.aim.out:0.45:0.98"

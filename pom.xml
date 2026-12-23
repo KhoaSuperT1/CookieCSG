@@ -5,7 +5,7 @@
 
     <groupId>com.cookie.csg</groupId>
     <artifactId>CookieCSG</artifactId>
-    <version>1.3</version>
+    <version>1.5.1-hotfix</version>
     <packaging>jar</packaging>
 
     <name>CookieCSG</name>
@@ -40,7 +40,7 @@
     </dependencies>
 
     <build>
-        <finalName>CookieCSG-1.3</finalName>
+        <finalName>CookieCSG-1.5.1-hotfix</finalName>
         <defaultGoal>clean package</defaultGoal>
         <resources>
             <resource>

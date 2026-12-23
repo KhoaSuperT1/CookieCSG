@@ -312,3 +312,8 @@ audio:
   empty: ''
   backstab: csgo.weapon.bayonet.backstab
   shield-break: item.shield.break
+  inspect-sounds:
+  - "0:csgo.weapon.bayonet.inspect:1.0:1.0"
+  - "26:csgo.weapon.aim.in:0.45:1.05"
+  - "60:csgo.weapon.bayonet.inspect:0.65:1.08"
+  - "94:csgo.weapon.aim.in:0.45:1.05"

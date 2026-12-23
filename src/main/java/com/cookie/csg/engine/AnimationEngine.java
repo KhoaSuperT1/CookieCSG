@@ -4,6 +4,7 @@ import com.cookie.csg.CookieCSGPlugin;
 import com.cookie.csg.compat.VersionCompat;
 import com.cookie.csg.manager.WeaponManager;
 import com.cookie.csg.model.WeaponAnimation;
+import com.cookie.csg.model.WeaponAudio;
 import com.cookie.csg.model.WeaponDefinition;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -132,6 +133,38 @@ public class AnimationEngine {
         } else {
             clearSwingSuppression(player);
         }
+        if (player.getInventory() != null) {
+            primeUnselectedHotbarWeapons(player, player.getInventory().getHeldItemSlot());
+        }
+    }
+
+    public void primeHolsteredModel(ItemStack item, WeaponDefinition weapon) {
+        if (item == null || item.getType() == Material.AIR || weapon == null || weapon.isDefaultMode() || weapon.getAnimation() == null) {
+            return;
+        }
+        int firstDeploy = weapon.getAnimation().getFirstDeployModelData();
+        if (firstDeploy > 0) {
+            setItemCustomModelData(item, weapon, firstDeploy);
+        }
+    }
+
+    public void primeUnselectedHotbarWeapons(Player player, int activeSlot) {
+        if (player == null || player.getInventory() == null || plugin == null || plugin.getWeaponManager() == null) {
+            return;
+        }
+        for (int slot = 0; slot < 9; slot++) {
+            if (slot == activeSlot) {
+                continue;
+            }
+            ItemStack slotItem = player.getInventory().getItem(slot);
+            if (slotItem == null || slotItem.getType() == Material.AIR || !plugin.getWeaponManager().isWeapon(slotItem)) {
+                continue;
+            }
+            WeaponDefinition w = plugin.getWeaponManager().getWeapon(slotItem);
+            if (w != null && !w.isDefaultMode() && w.getAnimation() != null) {
+                primeHolsteredModel(slotItem, w);
+            }
+        }
     }
 
     private static boolean isSuppressorEffect(PotionEffect effect) {
@@ -188,7 +221,9 @@ public class AnimationEngine {
             ? weapon.getAnimation().getDeployTicks()
             : (deployFrames != null && !deployFrames.isEmpty() ? deployFrames.size() * rate : 6);
 
-        if (weapon.getAudio() != null && weapon.getAudio().getDeploy() != null && !weapon.getAudio().getDeploy().isEmpty()) {
+        if (weapon.getAudio() != null && !weapon.getAudio().getDeploySounds().isEmpty()) {
+            scheduleTimedAudio(player, state, token, WeaponState.DRAWING, weapon.getAudio().getDeploySounds());
+        } else if (weapon.getAudio() != null && weapon.getAudio().getDeploy() != null && !weapon.getAudio().getDeploy().isEmpty()) {
             player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(weapon.getAudio().getDeploy()), 1.0f, 1.0f);
         }
 
@@ -299,7 +334,9 @@ public class AnimationEngine {
         }
 
         int rate = weapon.getAnimation().getInspectTickRate() > 0 ? weapon.getAnimation().getInspectTickRate() : 1;
-        if (weapon.getAudio() != null && weapon.getAudio().getInspect() != null && !weapon.getAudio().getInspect().isEmpty()) {
+        if (weapon.getAudio() != null && !weapon.getAudio().getInspectSounds().isEmpty()) {
+            scheduleTimedAudio(player, state, token, WeaponState.INSPECTING, weapon.getAudio().getInspectSounds());
+        } else if (weapon.getAudio() != null && weapon.getAudio().getInspect() != null && !weapon.getAudio().getInspect().isEmpty()) {
             player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(weapon.getAudio().getInspect()), 1.0f, 1.0f);
         }
 
@@ -548,10 +585,6 @@ public class AnimationEngine {
         final long token = state.getActionToken();
         state.setCurrentState(WeaponState.RELOADING);
 
-        if (weapon.getAudio() != null && weapon.getAudio().getReloadClipOut() != null && !weapon.getAudio().getReloadClipOut().isEmpty()) {
-            player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(weapon.getAudio().getReloadClipOut()), 1.0f, 1.0f);
-        }
-
         WeaponAnimation anim = weapon.getAnimation();
         if (!weapon.isDefaultMode() && anim != null && anim.getReloadLoopFrames() != null && !anim.getReloadLoopFrames().isEmpty()) {
             playShotgunLoopReload(player, weapon, state, token, anim, targetItem);
@@ -579,18 +612,34 @@ public class AnimationEngine {
             ? configuredTicks
             : (reloadFrames != null && !reloadFrames.isEmpty() ? reloadFrames.size() * tickRate : 40);
 
-        int rawClipIn = weapon.getAudio() != null ? weapon.getAudio().getReloadClipInTick() : -1;
-        long clipInDelay = rawClipIn >= 0
-            ? Math.min(Math.max(1L, reloadTicks - 1L), rawClipIn)
-            : Math.max(1L, reloadTicks / 2L);
-        scheduleReloadSound(player, state, token, weapon.getAudio() != null ? weapon.getAudio().getReloadClipIn() : "", clipInDelay);
+        WeaponAudio audio = weapon.getAudio();
+        if (audio != null && useTactical && !audio.getReloadTacticalSounds().isEmpty()) {
+            scheduleTimedAudio(player, state, token, WeaponState.RELOADING, audio.getReloadTacticalSounds());
+        } else if (audio != null && !useTactical && !audio.getReloadSounds().isEmpty()) {
+            scheduleTimedAudio(player, state, token, WeaponState.RELOADING, audio.getReloadSounds());
+        } else if (audio != null) {
+            int clipOutTick = audio.getReloadClipOutTick();
+            if (audio.getReloadClipOut() != null && !audio.getReloadClipOut().isEmpty()) {
+                if (clipOutTick <= 0) {
+                    player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(audio.getReloadClipOut()), 1.0f, 1.0f);
+                } else {
+                    long clampedOut = Math.min(Math.max(1L, reloadTicks - 1L), clipOutTick);
+                    scheduleReloadSound(player, state, token, audio.getReloadClipOut(), clampedOut);
+                }
+            }
+            int rawClipIn = audio.getReloadClipInTick();
+            long clipInDelay = rawClipIn >= 0
+                ? Math.min(Math.max(1L, reloadTicks - 1L), rawClipIn)
+                : Math.max(1L, reloadTicks / 2L);
+            scheduleReloadSound(player, state, token, audio.getReloadClipIn(), clipInDelay);
 
-        int rawBolt = weapon.getAudio() != null ? weapon.getAudio().getReloadBoltTick() : -1;
-        if (!useTactical || (rawBolt >= 0 && rawBolt < reloadTicks)) {
-            long boltDelay = rawBolt >= 0
-                ? Math.min(Math.max(1L, reloadTicks - 1L), rawBolt)
-                : Math.max(2L, (long) (reloadTicks * 0.75));
-            scheduleReloadSound(player, state, token, weapon.getAudio() != null ? weapon.getAudio().getReloadBolt() : "", boltDelay);
+            int rawBolt = audio.getReloadBoltTick();
+            if (!useTactical) {
+                long boltDelay = rawBolt >= 0
+                    ? Math.min(Math.max(1L, reloadTicks - 1L), rawBolt)
+                    : Math.max(2L, (long) (reloadTicks * 0.75));
+                scheduleReloadSound(player, state, token, audio.getReloadBolt(), boltDelay);
+            }
         }
 
         if (reloadFrames != null && !reloadFrames.isEmpty()) {
@@ -651,6 +700,17 @@ public class AnimationEngine {
             ? (anim.getReloadEndTicks() > 0 ? anim.getReloadEndTicks() : end.size() * tickRate)
             : 0;
         int totalTicks = Math.max(1, introTicks + shellsToLoad * loopTicks + endTicks);
+
+        WeaponAudio shotgunAudio = weapon.getAudio();
+        if (shotgunAudio != null && shotgunAudio.getReloadClipOut() != null && !shotgunAudio.getReloadClipOut().isEmpty()) {
+            int clipOutTick = shotgunAudio.getReloadClipOutTick();
+            if (clipOutTick <= 0) {
+                player.playSound(player.getLocation(), WeaponManager.resolveSoundKey(shotgunAudio.getReloadClipOut()), 1.0f, 1.0f);
+            } else {
+                long clampedOut = Math.min(Math.max(1L, totalTicks - 1L), clipOutTick);
+                scheduleReloadSound(player, state, token, shotgunAudio.getReloadClipOut(), clampedOut);
+            }
+        }
 
         int rawClipIn = weapon.getAudio() != null ? weapon.getAudio().getReloadClipInTick() : -1;
         long shellSoundOffset = rawClipIn >= 0
@@ -734,6 +794,28 @@ public class AnimationEngine {
             return end.get(idx);
         }
         return loop.get(loop.size() - 1);
+    }
+
+    private void scheduleTimedAudio(Player player, PlayerWeaponState state, long token, WeaponState expectedState, List<WeaponAudio.SoundCue> cues) {
+        if (cues == null || cues.isEmpty()) {
+            return;
+        }
+        for (WeaponAudio.SoundCue cue : cues) {
+            if (cue == null || cue.getSound() == null || cue.getSound().isEmpty()) {
+                continue;
+            }
+            String resolvedKey = WeaponManager.resolveSoundKey(cue.getSound());
+            if (cue.getTick() <= 0) {
+                player.playSound(player.getLocation(), resolvedKey, cue.getVolume(), cue.getPitch());
+            } else {
+                BukkitTask soundTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                    if (player.isOnline() && state.getActionToken() == token && state.getCurrentState() == expectedState) {
+                        player.playSound(player.getLocation(), resolvedKey, cue.getVolume(), cue.getPitch());
+                    }
+                }, cue.getTick());
+                state.addPendingTask(soundTask);
+            }
+        }
     }
 
     private void scheduleReloadSound(Player player, PlayerWeaponState state, long token, String soundKey, long delayTicks) {
