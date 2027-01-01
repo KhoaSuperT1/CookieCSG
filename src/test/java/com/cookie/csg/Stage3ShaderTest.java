@@ -192,6 +192,7 @@ public class Stage3ShaderTest {
         assertEquals(0xE2, ShaderSignal.Mode.ADS_IN.getCode());
         assertEquals(0xE3, ShaderSignal.Mode.ADS_OUT.getCode());
         assertEquals(0xE4, ShaderSignal.Mode.DEPLOY.getCode());
+        assertEquals(0xE5, ShaderSignal.Mode.SPRINT.getCode());
 
         assertFalse(ShaderSignal.isMagicColor(0xFFFFFF));
         assertNull(ShaderSignal.decodeMode(0xFFFFFF));
@@ -199,7 +200,8 @@ public class Stage3ShaderTest {
         assertFalse(ShaderSignal.isMagicColor(0xF00000));
         assertTrue(ShaderSignal.isMagicColor(0xE00000));
         assertTrue(ShaderSignal.isMagicColor(0xEFFFFF));
-        assertNull(ShaderSignal.decodeMode(0xE50000));
+        assertEquals(ShaderSignal.Mode.SPRINT, ShaderSignal.decodeMode(0xE50000));
+        assertNull(ShaderSignal.decodeMode(0xE60000));
 
         assertEquals(0, ShaderSignal.decodePhaseTick(ShaderSignal.encode(ShaderSignal.Mode.FIRE, 256L, 1.0)));
         assertEquals(192, ShaderSignal.decodePhaseTick(ShaderSignal.encode(ShaderSignal.Mode.FIRE, 24000L, 1.0)));

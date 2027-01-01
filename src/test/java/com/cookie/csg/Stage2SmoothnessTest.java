@@ -248,20 +248,22 @@ public class Stage2SmoothnessTest {
     @Test
     void testRecoilScheduleSumRecoveryAndSmoothedExecution() {
         float[][] schedule = RaycastRecoilEngine.computeRecoilSchedule(1.0f, -2.0f);
-        assertEquals(5, schedule.length);
+        assertEquals(3, schedule.length);
 
         float kickYaw = schedule[0][0] + schedule[1][0] + schedule[2][0];
         float kickPitch = schedule[0][1] + schedule[1][1] + schedule[2][1];
         assertEquals(1.0f, kickYaw, 1e-5f);
         assertEquals(-2.0f, kickPitch, 1e-5f);
-        assertEquals(0.55f, schedule[0][0], 1e-5f);
-        assertEquals(0.30f, schedule[1][0], 1e-5f);
-        assertEquals(0.15f, schedule[2][0], 1e-5f);
+        assertEquals(0.62f, schedule[0][0], 1e-5f);
+        assertEquals(0.28f, schedule[1][0], 1e-5f);
+        assertEquals(0.10f, schedule[2][0], 1e-5f);
 
-        assertEquals(-0.12f, schedule[3][0], 1e-5f);
-        assertEquals(0.24f, schedule[3][1], 1e-5f);
-        assertEquals(-0.08f, schedule[4][0], 1e-5f);
-        assertEquals(0.16f, schedule[4][1], 1e-5f);
+        float[][] recovery = RaycastRecoilEngine.computeRecoverySchedule(1.0f, -2.0f);
+        assertEquals(4, recovery.length);
+        float recYaw = recovery[0][0] + recovery[1][0] + recovery[2][0] + recovery[3][0];
+        float recPitch = recovery[0][1] + recovery[1][1] + recovery[2][1] + recovery[3][1];
+        assertEquals(-0.55f, recYaw, 1e-5f);
+        assertEquals(1.10f, recPitch, 1e-5f);
 
         WeaponDefinition rifle = createTestRifle("recoil_rifle");
         rifle.getRecoil().setVertical(2.0);
@@ -280,15 +282,15 @@ public class Stage2SmoothnessTest {
 
         assertTrue(recoilEngine.executeFire(mockPlayer.proxy, rifle, false, FireMode.SEMI_AUTO, false));
         double expectedKick = 2.0 * 0.68;
-        assertEquals(10.0f - (float) (expectedKick * 0.55), mockPlayer.pitch, 1e-3f);
+        assertEquals(10.0f - (float) (expectedKick * 0.62), mockPlayer.pitch, 1e-3f);
         scheduler.advanceTicks(1);
-        assertEquals(10.0f - (float) (expectedKick * 0.85), mockPlayer.pitch, 1e-3f);
+        assertEquals(10.0f - (float) (expectedKick * 0.90), mockPlayer.pitch, 1e-3f);
         scheduler.advanceTicks(1);
         assertEquals(10.0f - (float) (expectedKick * 1.00), mockPlayer.pitch, 1e-3f);
-        scheduler.advanceTicks(1);
-        assertEquals(10.0f - (float) (expectedKick * 0.88), mockPlayer.pitch, 1e-3f);
-        scheduler.advanceTicks(1);
-        assertEquals(10.0f - (float) (expectedKick * 0.80), mockPlayer.pitch, 1e-3f);
+        scheduler.advanceTicks(2);
+        assertTrue(mockPlayer.pitch > 10.0f - (float) expectedKick);
+        scheduler.advanceTicks(4);
+        assertEquals(10.0f - (float) (expectedKick * 0.45), mockPlayer.pitch, 1e-3f);
 
         mockPlayer.pitch = 0.0f;
         state.setLastFireTime(0L);
@@ -296,7 +298,7 @@ public class Stage2SmoothnessTest {
         float pitchAfterSwitch = mockPlayer.pitch;
         mockPlayer.heldSlot = 1;
         mockPlayer.slots[1] = new Stage2ItemStack(Material.AIR, 0);
-        scheduler.advanceTicks(5);
+        scheduler.advanceTicks(10);
         assertEquals(pitchAfterSwitch, mockPlayer.pitch, 1e-5f);
     }
 

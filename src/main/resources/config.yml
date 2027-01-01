@@ -9,3 +9,9 @@ smoothness:
 shader:
   enabled: true
   default-player-enabled: true
+visuals:
+  bullet-holes:
+    enabled: true
+    max-per-client: 28
+  bullet-tracers:
+    enabled: true

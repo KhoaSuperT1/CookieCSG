@@ -30,7 +30,19 @@ public class RaycastRecoilEngine {
     public static final double TRACER_STEP_BLOCKS = 3.2;
     public static final double MAX_TRACER_RANGE = 160.0;
     public static final int MAX_SHOTGUN_TRACER_RAYS = 3;
-    private static final float[] RECOIL_STEP_WEIGHTS = {0.55f, 0.30f, 0.15f, -0.12f, -0.08f};
+    public static final float[] KICK_WEIGHTS = {0.62f, 0.28f, 0.10f};
+    public static final float[] RECOVERY_WEIGHTS = {0.35f, 0.30f, 0.20f, 0.15f};
+    public static final float RECOVERY_RATIO = 0.55f;
+    private static final float[] SPRAY_HORIZONTAL_TABLE = {
+        0.0f, 0.08f, -0.10f, 0.18f,
+        0.55f, 0.85f, 1.00f, 0.70f, 0.15f, -0.60f,
+        -1.05f, -0.95f, -0.40f, 0.50f, 1.00f, 0.85f
+    };
+    private static final float[] SPRAY_VERTICAL_TABLE = {
+        1.00f, 1.05f, 1.02f, 0.96f,
+        0.88f, 0.78f, 0.68f, 0.58f, 0.48f, 0.40f,
+        0.34f, 0.30f, 0.28f, 0.26f, 0.28f, 0.30f
+    };
 
     private final CookieCSGPlugin plugin;
     private int lastSeenServerTick = Integer.MIN_VALUE;
@@ -86,9 +98,10 @@ public class RaycastRecoilEngine {
             return false;
         }
 
-        if (state.getCurrentState() == WeaponState.RELOADING || state.getCurrentState() == WeaponState.INSPECTING) {
+        if (state.getCurrentState() == WeaponState.RELOADING || state.getCurrentState() == WeaponState.INSPECTING || state.getCurrentState() == WeaponState.SPRINTING) {
             state.interrupt();
         }
+        state.cancelRecoilRecovery();
         state.setLastFireTime(now);
         state.setLastFireTick(currentTick);
 
@@ -113,7 +126,9 @@ public class RaycastRecoilEngine {
         double modeSpreadMult;
         double modeVertRecoilMult;
         double modeHorizRecoilMult;
+        int shotIndex;
         if (effectiveMode == FireMode.SINGLE || effectiveMode == FireMode.SEMI_AUTO) {
+            shotIndex = 0;
             state.setConsecutiveShots(0);
             state.setLastShotForSpreadMs(now);
             modeSpreadMult = 0.60;
@@ -121,6 +136,7 @@ public class RaycastRecoilEngine {
             modeHorizRecoilMult = 0.60;
         } else {
             int shots = (now - state.getLastShotForSpreadMs() <= 350L) ? state.getConsecutiveShots() + 1 : 0;
+            shotIndex = shots;
             state.setConsecutiveShots(shots);
             state.setLastShotForSpreadMs(now);
             modeSpreadMult = 1.0 + Math.min(0.65, shots * 0.06);
@@ -139,21 +155,35 @@ public class RaycastRecoilEngine {
         double adsSpreadMultiplier = isAds ? (weapon.getAdsConfig() != null ? weapon.getAdsConfig().getSpreadMultiplier() : 0.15) : 1.0;
         double sprintMultiplier = player.isSprinting() ? weapon.getRecoil().getSprintSpreadMultiplier() : 1.0;
         double airMultiplier = (!player.isOnGround()) ? 3.5 : 1.0;
-        double totalSpread = baseSpread * adsSpreadMultiplier * sprintMultiplier * airMultiplier * modeSpreadMult;
+        double rawTotalSpread = baseSpread * adsSpreadMultiplier * sprintMultiplier * airMultiplier * modeSpreadMult;
+        double totalSpread = applyFirstShotAccuracy(
+            rawTotalSpread,
+            weapon.getType(),
+            isAds,
+            shotIndex,
+            player.isOnGround(),
+            player.isSprinting(),
+            player.isSneaking()
+        );
 
         double range = weapon.getStats().getRange() > 0 ? weapon.getStats().getRange() : 64.0;
         Location eyeLoc = player.getEyeLocation();
+        Vector forward = eyeLoc.getDirection().clone();
+        if (forward.lengthSquared() < 1e-8) {
+            forward = new Vector(0.0, 0.0, 1.0);
+        }
+        forward.normalize();
+        Vector[] basis = buildOrthonormalBasis(forward);
+        Vector right = basis[0];
+        Vector up = basis[1];
+        Location muzzleLoc = eyeLoc.clone().add(forward.clone().multiply(isAds ? 0.9 : 0.85)).add(0.0, -0.08, 0.0);
 
         Map<LivingEntity, Double> damageByVictim = new LinkedHashMap<>();
         Map<LivingEntity, Boolean> headshotByVictim = new LinkedHashMap<>();
         Map<LivingEntity, Location> hitLocationByVictim = new LinkedHashMap<>();
 
         for (int i = 0; i < pelletCount; i++) {
-            double rx = (ThreadLocalRandom.current().nextDouble() - 0.5) * 2.0 * totalSpread;
-            double ry = (ThreadLocalRandom.current().nextDouble() - 0.5) * 2.0 * totalSpread;
-            double rz = (ThreadLocalRandom.current().nextDouble() - 0.5) * 2.0 * totalSpread;
-
-            Vector bulletDir = eyeLoc.getDirection().clone().add(new Vector(rx, ry, rz)).normalize();
+            Vector bulletDir = sampleConeDirection(forward, right, up, totalSpread);
 
             RayTraceResult result = player.getWorld().rayTrace(eyeLoc, bulletDir, range, FluidCollisionMode.NEVER, true, 0.15, entity -> !entity.equals(player) && entity instanceof LivingEntity living && !living.isDead());
 
@@ -161,11 +191,12 @@ public class RaycastRecoilEngine {
                 double effectiveMaxTracer = Math.min(range, MAX_TRACER_RANGE);
                 double rawTracerDist = result != null ? result.getHitPosition().distance(eyeLoc.toVector()) : effectiveMaxTracer;
                 double maxTracerDist = Math.min(rawTracerDist, effectiveMaxTracer);
-                double tracerStart = isAds ? 2.4 : 1.6;
-                double step = computeTracerStep(maxTracerDist);
-                for (double d = tracerStart; d < maxTracerDist; d += step) {
-                    Location tracerPoint = eyeLoc.clone().add(bulletDir.clone().multiply(d));
-                    spawnParticleForced(player.getWorld(), Particle.CRIT, tracerPoint, 1, 0, 0, 0, 0, null);
+                Location tracerEnd = eyeLoc.clone().add(bulletDir.clone().multiply(maxTracerDist));
+                boolean spawnedModel = plugin != null
+                    && plugin.getBulletVisualManager() != null
+                    && plugin.getBulletVisualManager().spawnBulletTracer(player, muzzleLoc, tracerEnd, bulletDir);
+                if (!spawnedModel) {
+                    BulletVisualManager.spawnFallbackTracer(player.getWorld(), eyeLoc, bulletDir, maxTracerDist, isAds);
                 }
             }
 
@@ -189,7 +220,10 @@ public class RaycastRecoilEngine {
                 } else if (result.getHitBlock() != null) {
                     Block hitBlock = result.getHitBlock();
                     Location blockHitLoc = new Location(hitBlock.getWorld(), hitPos.getX(), hitPos.getY(), hitPos.getZ());
-                    player.getWorld().spawnParticle(Particle.BLOCK, blockHitLoc, 8, 0.1, 0.1, 0.1, 0.0, hitBlock.getBlockData(), true);
+                    player.getWorld().spawnParticle(Particle.BLOCK, blockHitLoc, 6, 0.08, 0.08, 0.08, 0.0, hitBlock.getBlockData(), true);
+                    if (plugin != null && plugin.getBulletVisualManager() != null && result.getHitBlockFace() != null) {
+                        plugin.getBulletVisualManager().spawnBulletHole(hitBlock.getWorld(), hitPos, result.getHitBlockFace(), player);
+                    }
                 }
             }
         }
@@ -210,7 +244,6 @@ public class RaycastRecoilEngine {
             }
         }
 
-        Location muzzleLoc = eyeLoc.clone().add(eyeLoc.getDirection().multiply(isAds ? 0.9 : 0.85)).add(0.0, -0.08, 0.0);
         if (isAds) {
             player.getWorld().spawnParticle(Particle.FLAME, muzzleLoc, 1, 0.02, 0.02, 0.02, 0.0);
         } else {
@@ -227,14 +260,81 @@ public class RaycastRecoilEngine {
         double recoilMultiplier = isAds ? (weapon.getAdsConfig() != null ? weapon.getAdsConfig().getRecoilMultiplier() : 0.6) : 1.0;
         double vRecoil = weapon.getRecoil().getVertical() * recoilMultiplier * modeVertRecoilMult;
         double hRecoil = weapon.getRecoil().getHorizontal() * recoilMultiplier * modeHorizRecoilMult;
-        double randomYawOffset = (ThreadLocalRandom.current().nextDouble() - 0.5) * 2.0 * hRecoil;
+        float[] patternDelta = computeSprayPatternOffset(weapon.getType(), shotIndex, vRecoil, hRecoil);
+        double jitterYaw = (ThreadLocalRandom.current().nextDouble() - 0.5) * 0.35 * hRecoil;
 
-        float deltaYaw = (float) randomYawOffset;
-        float deltaPitch = -(float) vRecoil;
-        applyRecoil(player, state, weapon, deltaYaw, deltaPitch);
+        float deltaYaw = patternDelta[0] + (float) jitterYaw;
+        float deltaPitch = patternDelta[1];
+        applyRecoil(player, state, weapon, deltaYaw, deltaPitch, requiredTicks);
 
         plugin.getAnimationEngine().playFireAnimation(player, weapon, isAds, scheduledShot, AnimationEngine.computeFireStrength(vRecoil));
         return true;
+    }
+
+    public static Vector[] buildOrthonormalBasis(Vector forward) {
+        Vector fwd = forward.clone().normalize();
+        Vector refUp = Math.abs(fwd.getY()) > 0.99 ? new Vector(1.0, 0.0, 0.0) : new Vector(0.0, 1.0, 0.0);
+        Vector right = fwd.clone().crossProduct(refUp);
+        if (right.lengthSquared() < 1e-8) {
+            right = new Vector(1.0, 0.0, 0.0);
+        } else {
+            right.normalize();
+        }
+        Vector up = right.clone().crossProduct(fwd).normalize();
+        return new Vector[]{right, up};
+    }
+
+    public static Vector sampleConeDirection(Vector forward, Vector right, Vector up, double spreadRadius) {
+        if (spreadRadius <= 1e-9) {
+            return forward.clone().normalize();
+        }
+        double r = Math.sqrt(ThreadLocalRandom.current().nextDouble()) * spreadRadius;
+        double theta = ThreadLocalRandom.current().nextDouble() * Math.PI * 2.0;
+        return forward.clone()
+            .add(right.clone().multiply(r * Math.cos(theta)))
+            .add(up.clone().multiply(r * Math.sin(theta)))
+            .normalize();
+    }
+
+    public static double applyFirstShotAccuracy(double rawSpread, WeaponType type, boolean isAds, int shotIndex, boolean onGround, boolean sprinting, boolean sneaking) {
+        if (rawSpread <= 0.0) {
+            return 0.0;
+        }
+        double crouchMult = sneaking ? 0.65 : 1.0;
+        boolean firstShot = shotIndex == 0 && onGround && !sprinting;
+        if (!firstShot) {
+            return rawSpread * crouchMult;
+        }
+        if (isAds) {
+            if (type == WeaponType.RIFLE || type == WeaponType.PISTOL || type == WeaponType.SNIPER) {
+                return 0.0;
+            }
+            if (type == WeaponType.SMG) {
+                return rawSpread * 0.15;
+            }
+            return rawSpread * crouchMult;
+        }
+        if (type == WeaponType.SHOTGUN) {
+            return rawSpread * crouchMult;
+        }
+        return rawSpread * 0.30 * crouchMult;
+    }
+
+    public static float[] computeSprayPatternOffset(WeaponType type, int shotIndex, double vRecoil, double hRecoil) {
+        if (shotIndex <= 0 || type == WeaponType.SNIPER || type == WeaponType.SHOTGUN) {
+            return new float[]{0.0f, -(float) vRecoil};
+        }
+        int idx = Math.min(shotIndex, SPRAY_VERTICAL_TABLE.length - 1);
+        float vWeight = SPRAY_VERTICAL_TABLE[idx];
+        float hWeight = SPRAY_HORIZONTAL_TABLE[idx];
+        if (type == WeaponType.SMG) {
+            hWeight *= 0.85f;
+        } else if (type == WeaponType.PISTOL) {
+            hWeight *= 0.65f;
+        }
+        float deltaYaw = (float) (hRecoil * hWeight);
+        float deltaPitch = -(float) (vRecoil * vWeight);
+        return new float[]{deltaYaw, deltaPitch};
     }
 
     public static int computeTracerRayCount(int pelletCount) {
@@ -271,11 +371,23 @@ public class RaycastRecoilEngine {
     }
 
     public static float[][] computeRecoilSchedule(float totalDeltaYaw, float totalDeltaPitch) {
-        float[][] schedule = new float[RECOIL_STEP_WEIGHTS.length][2];
-        for (int i = 0; i < RECOIL_STEP_WEIGHTS.length; i++) {
-            float weight = RECOIL_STEP_WEIGHTS[i];
+        float[][] schedule = new float[KICK_WEIGHTS.length][2];
+        for (int i = 0; i < KICK_WEIGHTS.length; i++) {
+            float weight = KICK_WEIGHTS[i];
             schedule[i][0] = totalDeltaYaw * weight;
             schedule[i][1] = totalDeltaPitch * weight;
+        }
+        return schedule;
+    }
+
+    public static float[][] computeRecoverySchedule(float totalKickYaw, float totalKickPitch) {
+        float recoverYaw = -totalKickYaw * RECOVERY_RATIO;
+        float recoverPitch = -totalKickPitch * RECOVERY_RATIO;
+        float[][] schedule = new float[RECOVERY_WEIGHTS.length][2];
+        for (int i = 0; i < RECOVERY_WEIGHTS.length; i++) {
+            float weight = RECOVERY_WEIGHTS[i];
+            schedule[i][0] = recoverYaw * weight;
+            schedule[i][1] = recoverPitch * weight;
         }
         return schedule;
     }
@@ -284,9 +396,11 @@ public class RaycastRecoilEngine {
         return Math.max(-90.0f - currentPitch, Math.min(90.0f - currentPitch, deltaPitch));
     }
 
-    private void applyRecoil(Player player, PlayerWeaponState state, WeaponDefinition weapon, float deltaYaw, float deltaPitch) {
+    private void applyRecoil(Player player, PlayerWeaponState state, WeaponDefinition weapon, float deltaYaw, float deltaPitch, int requiredTicks) {
+        state.addRecoilAccum(deltaYaw, deltaPitch);
         if (plugin == null || !plugin.isRecoilSmoothingEnabled()) {
             applyRelativeRecoil(player, deltaYaw, deltaPitch);
+            state.resetRecoilAccum();
             return;
         }
         float[][] schedule = computeRecoilSchedule(deltaYaw, deltaPitch);
@@ -312,6 +426,36 @@ public class RaycastRecoilEngine {
                 applyRelativeRecoil(player, stepYaw, stepPitch);
             }, tick);
             state.addRecoilTask(task);
+        }
+
+        state.cancelRecoilRecovery();
+        final long recoveryStartDelay = Math.max(3L, requiredTicks + 2L);
+        final float accumYaw = state.getRecoilAccumYaw();
+        final float accumPitch = state.getRecoilAccumPitch();
+        float[][] recovery = computeRecoverySchedule(accumYaw, accumPitch);
+        for (int i = 0; i < recovery.length; i++) {
+            final float stepYaw = recovery[i][0];
+            final float stepPitch = recovery[i][1];
+            final boolean lastStep = (i == recovery.length - 1);
+            BukkitTask recoveryTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (!player.isOnline() || player.isDead()) {
+                    return;
+                }
+                if (expectedSlot >= 0 && player.getInventory() != null && player.getInventory().getHeldItemSlot() != expectedSlot) {
+                    return;
+                }
+                if (plugin.getWeaponManager() != null && expectedWeaponId != null) {
+                    String heldId = plugin.getWeaponManager().getWeaponId(player.getInventory().getItemInMainHand());
+                    if (heldId == null || !heldId.equalsIgnoreCase(expectedWeaponId)) {
+                        return;
+                    }
+                }
+                applyRelativeRecoil(player, stepYaw, stepPitch);
+                if (lastStep) {
+                    state.resetRecoilAccum();
+                }
+            }, recoveryStartDelay + i);
+            state.addRecoilRecoveryTask(recoveryTask);
         }
     }
 

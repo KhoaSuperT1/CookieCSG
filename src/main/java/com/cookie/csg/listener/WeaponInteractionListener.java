@@ -20,6 +20,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -29,6 +30,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.event.player.PlayerToggleSneakEvent;
+import org.bukkit.event.player.PlayerToggleSprintEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitTask;
@@ -483,7 +485,7 @@ public class WeaponInteractionListener implements Listener {
         if (plugin.getWeaponManager().isWeapon(previousItem)) {
             WeaponDefinition previousWeapon = plugin.getWeaponManager().getWeapon(previousItem);
             if (previousWeapon != null) {
-                plugin.getAnimationEngine().primeHolsteredModel(previousItem, previousWeapon);
+                plugin.getAnimationEngine().primeHolsteredSlot(player, event.getPreviousSlot(), previousItem, previousWeapon);
                 player.getInventory().setItem(event.getPreviousSlot(), previousItem);
             }
         }
@@ -521,12 +523,40 @@ public class WeaponInteractionListener implements Listener {
         plugin.getAnimationEngine().primeUnselectedHotbarWeapons(player, player.getInventory().getHeldItemSlot());
     }
 
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onToggleSprint(PlayerToggleSprintEvent event) {
+        Player player = event.getPlayer();
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (!plugin.getWeaponManager().isWeapon(held)) {
+            return;
+        }
+        WeaponDefinition weapon = plugin.getWeaponManager().getWeapon(held);
+        if (weapon == null || weapon.isDefaultMode()) {
+            return;
+        }
+        if (event.isSprinting()) {
+            plugin.getAnimationEngine().startSprint(player, weapon);
+        } else {
+            plugin.getAnimationEngine().stopSprint(player, weapon);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldChange(PlayerChangedWorldEvent event) {
+        if (plugin.getBulletVisualManager() != null) {
+            plugin.getBulletVisualManager().cleanupPlayer(event.getPlayer());
+        }
+    }
+
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         plugin.getAdsManager().cleanup(player);
         plugin.getAnimationEngine().clearSwingSuppression(player);
         plugin.getAnimationEngine().removeState(player.getUniqueId());
+        if (plugin.getBulletVisualManager() != null) {
+            plugin.getBulletVisualManager().cleanupPlayer(player);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

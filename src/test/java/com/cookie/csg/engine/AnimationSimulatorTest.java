@@ -558,7 +558,12 @@ public class AnimationSimulatorTest {
             }
             assertEquals(WeaponState.IDLE, st.getCurrentState(), id + ": did not return to IDLE after inspect completed");
             assertEquals(weapon.getAnimation().getIdleModelData(), getCmd(item), id + ": CMD did not reset to idle after inspect");
-            assertTrue(observedModels.size() >= 2, id + ": inspect never changed 1.21.4+ ItemModel across frames");
+            if (weapon.getAnimation().isSingleItemModel()) {
+                assertEquals(1, observedModels.size(), id + ": single-item-model should keep one ItemModel across frames");
+                assertTrue(new HashSet<>(observedCmds).size() >= 2, id + ": inspect never changed CustomModelData across frames");
+            } else {
+                assertTrue(observedModels.size() >= 2, id + ": inspect never changed 1.21.4+ ItemModel across frames");
+            }
             assertNotNull(getItemModel(item), id + ": ItemModel null after inspect");
         }
     }
@@ -1835,9 +1840,12 @@ public class AnimationSimulatorTest {
             int writeCountBeforeLeft = getCmdWriteLog(item).size();
             fireInteract(Action.LEFT_CLICK_AIR, EquipmentSlot.HAND);
             List<Integer> leftWrites = getCmdWriteLog(item).subList(writeCountBeforeLeft, getCmdWriteLog(item).size());
+            int expectedLeftFrame0 = weapon.getAnimation().getFireFrames().get(0);
             assertEquals(1, leftWrites.size(), id + ": Left-Click inspect interrupt must write exactly frame 0 without intermediate idle flash: " + leftWrites);
-            assertEquals(weapon.getAnimation().getFireFrames().get(0), leftWrites.get(0), id + ": Left-Click inspect interrupt must jump straight to frame 0");
-            assertFalse(leftWrites.contains(idleModel), id + ": Left-Click inspect interrupt flashed idleModelData");
+            assertEquals(expectedLeftFrame0, leftWrites.get(0), id + ": Left-Click inspect interrupt must jump straight to frame 0");
+            if (expectedLeftFrame0 != idleModel) {
+                assertFalse(leftWrites.contains(idleModel), id + ": Left-Click inspect interrupt flashed idleModelData");
+            }
 
             setUpQuietly();
             item = equipTrackedWeaponAtSlot0(weapon);
@@ -1850,7 +1858,9 @@ public class AnimationSimulatorTest {
                 : weapon.getAnimation().resolveHeavyFrames().get(0);
             assertEquals(1, rightWrites.size(), id + ": Right-Click inspect interrupt must write exactly frame 0 without intermediate idle flash: " + rightWrites);
             assertEquals(expectedRightFrame0, rightWrites.get(0), id + ": Right-Click inspect interrupt must jump straight to frame 0");
-            assertFalse(rightWrites.contains(idleModel), id + ": Right-Click inspect interrupt flashed idleModelData");
+            if (expectedRightFrame0 != idleModel) {
+                assertFalse(rightWrites.contains(idleModel), id + ": Right-Click inspect interrupt flashed idleModelData");
+            }
         }
     }
 
@@ -3010,12 +3020,16 @@ public class AnimationSimulatorTest {
     private static int effectiveDistinctReloadFrameCount(WeaponDefinition weapon, int ammoInClip) {
         WeaponAnimation anim = weapon.getAnimation();
         if (weapon.getType() == WeaponType.SHOTGUN && anim.getReloadLoopFrames() != null && !anim.getReloadLoopFrames().isEmpty()) {
-            return anim.getReloadIntroFrames().size() + anim.getReloadLoopFrames().size() + anim.getReloadEndFrames().size();
+            Set<Integer> distinct = new HashSet<>();
+            distinct.addAll(anim.getReloadIntroFrames());
+            distinct.addAll(anim.getReloadLoopFrames());
+            distinct.addAll(anim.getReloadEndFrames());
+            return distinct.size();
         }
         if (ammoInClip > 0 && anim.getReloadTacticalFrames() != null && !anim.getReloadTacticalFrames().isEmpty()) {
-            return anim.getReloadTacticalFrames().size();
+            return new HashSet<>(anim.getReloadTacticalFrames()).size();
         }
-        return anim.getReloadFrames().size();
+        return new HashSet<>(anim.getReloadFrames()).size();
     }
 
     private void setUpQuietly() {

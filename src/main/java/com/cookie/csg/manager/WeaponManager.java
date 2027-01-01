@@ -180,6 +180,10 @@ public class WeaponManager {
             animation.setReloadLoopTicks(yaml.getInt("animation.reload-loop-ticks", 0));
             animation.setReloadEndFrames(yaml.getIntegerList("animation.reload-end-frames"));
             animation.setReloadEndTicks(yaml.getInt("animation.reload-end-ticks", 0));
+            animation.setRunStartFrames(yaml.getIntegerList("animation.run-start-frames"));
+            animation.setRunFrames(yaml.getIntegerList("animation.run-frames"));
+            animation.setRunEndFrames(yaml.getIntegerList("animation.run-end-frames"));
+            animation.setRunTickRate(yaml.getInt("animation.run-tick-rate", 1));
             animation.setItemModelNamespace(yaml.getString("animation.item-model-namespace", "cookie_csg"));
             animation.setSingleItemModel(yaml.getBoolean("animation.single-item-model", false));
             ConfigurationSection frameModelsSection = yaml.getConfigurationSection("animation.frame-models");
@@ -344,6 +348,18 @@ public class WeaponManager {
             if (weapon.getAnimation().getReloadEndTicks() > 0) {
                 yaml.set("animation.reload-end-ticks", weapon.getAnimation().getReloadEndTicks());
             }
+            if (!weapon.getAnimation().getRunStartFrames().isEmpty()) {
+                yaml.set("animation.run-start-frames", weapon.getAnimation().getRunStartFrames());
+            }
+            if (!weapon.getAnimation().getRunFrames().isEmpty()) {
+                yaml.set("animation.run-frames", weapon.getAnimation().getRunFrames());
+            }
+            if (!weapon.getAnimation().getRunEndFrames().isEmpty()) {
+                yaml.set("animation.run-end-frames", weapon.getAnimation().getRunEndFrames());
+            }
+            if (weapon.getAnimation().hasRunAnimation()) {
+                yaml.set("animation.run-tick-rate", weapon.getAnimation().getRunTickRate());
+            }
             if (weapon.getAnimation().getItemModelNamespace() != null && !"cookie_csg".equalsIgnoreCase(weapon.getAnimation().getItemModelNamespace())) {
                 yaml.set("animation.item-model-namespace", weapon.getAnimation().getItemModelNamespace());
             }
@@ -469,6 +485,9 @@ public class WeaponManager {
             registerCmdList(matMap, anim.getReloadIntroFrames(), canonicalId);
             registerCmdList(matMap, anim.getReloadLoopFrames(), canonicalId);
             registerCmdList(matMap, anim.getReloadEndFrames(), canonicalId);
+            registerCmdList(matMap, anim.getRunStartFrames(), canonicalId);
+            registerCmdList(matMap, anim.getRunFrames(), canonicalId);
+            registerCmdList(matMap, anim.getRunEndFrames(), canonicalId);
         }
         if ("csgo_m249".equals(canonicalId)) {
             registerCmd(matMap, 200401, canonicalId);

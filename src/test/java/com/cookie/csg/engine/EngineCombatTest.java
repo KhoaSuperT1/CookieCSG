@@ -17,13 +17,14 @@ public class EngineCombatTest {
 
     @Test
     public void testWeaponStates() {
-        assertEquals(6, WeaponState.values().length);
+        assertEquals(7, WeaponState.values().length);
         assertNotNull(WeaponState.valueOf("IDLE"));
         assertNotNull(WeaponState.valueOf("DRAWING"));
         assertNotNull(WeaponState.valueOf("AIMING_ADS"));
         assertNotNull(WeaponState.valueOf("FIRING"));
         assertNotNull(WeaponState.valueOf("INSPECTING"));
         assertNotNull(WeaponState.valueOf("RELOADING"));
+        assertNotNull(WeaponState.valueOf("SPRINTING"));
     }
 
     @Test

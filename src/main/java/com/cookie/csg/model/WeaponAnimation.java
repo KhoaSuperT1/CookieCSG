@@ -31,6 +31,10 @@ public class WeaponAnimation {
     private List<Integer> reloadIntroFrames;
     private List<Integer> reloadLoopFrames;
     private List<Integer> reloadEndFrames;
+    private List<Integer> runStartFrames;
+    private List<Integer> runFrames;
+    private List<Integer> runEndFrames;
+    private int runTickRate;
     private int reloadIntroTicks;
     private int reloadLoopTicks;
     private int reloadEndTicks;
@@ -59,6 +63,10 @@ public class WeaponAnimation {
         this.reloadIntroFrames = new ArrayList<>();
         this.reloadLoopFrames = new ArrayList<>();
         this.reloadEndFrames = new ArrayList<>();
+        this.runStartFrames = new ArrayList<>();
+        this.runFrames = new ArrayList<>();
+        this.runEndFrames = new ArrayList<>();
+        this.runTickRate = 1;
         this.reloadIntroTicks = 0;
         this.reloadLoopTicks = 0;
         this.reloadEndTicks = 0;
@@ -89,6 +97,10 @@ public class WeaponAnimation {
         this.reloadIntroFrames = new ArrayList<>();
         this.reloadLoopFrames = new ArrayList<>();
         this.reloadEndFrames = new ArrayList<>();
+        this.runStartFrames = new ArrayList<>();
+        this.runFrames = new ArrayList<>();
+        this.runEndFrames = new ArrayList<>();
+        this.runTickRate = 1;
         this.reloadIntroTicks = 0;
         this.reloadLoopTicks = 0;
         this.reloadEndTicks = 0;
@@ -325,6 +337,47 @@ public class WeaponAnimation {
         invalidateKeyCache();
     }
 
+    public List<Integer> getRunStartFrames() {
+        return runStartFrames;
+    }
+
+    public void setRunStartFrames(List<Integer> runStartFrames) {
+        this.runStartFrames = runStartFrames != null ? new ArrayList<>(runStartFrames) : new ArrayList<>();
+        invalidateKeyCache();
+    }
+
+    public List<Integer> getRunFrames() {
+        return runFrames;
+    }
+
+    public void setRunFrames(List<Integer> runFrames) {
+        this.runFrames = runFrames != null ? new ArrayList<>(runFrames) : new ArrayList<>();
+        invalidateKeyCache();
+    }
+
+    public List<Integer> getRunEndFrames() {
+        return runEndFrames;
+    }
+
+    public void setRunEndFrames(List<Integer> runEndFrames) {
+        this.runEndFrames = runEndFrames != null ? new ArrayList<>(runEndFrames) : new ArrayList<>();
+        invalidateKeyCache();
+    }
+
+    public int getRunTickRate() {
+        return runTickRate > 0 ? runTickRate : 1;
+    }
+
+    public void setRunTickRate(int runTickRate) {
+        this.runTickRate = runTickRate > 0 ? runTickRate : 1;
+    }
+
+    public boolean hasRunAnimation() {
+        return (runFrames != null && !runFrames.isEmpty())
+            || (runStartFrames != null && !runStartFrames.isEmpty())
+            || (runEndFrames != null && !runEndFrames.isEmpty());
+    }
+
     public int getReloadIntroTicks() {
         return reloadIntroTicks;
     }
@@ -397,7 +450,10 @@ public class WeaponAnimation {
             || (reloadTacticalFrames != null && !reloadTacticalFrames.isEmpty())
             || (reloadIntroFrames != null && !reloadIntroFrames.isEmpty())
             || (reloadLoopFrames != null && !reloadLoopFrames.isEmpty())
-            || (reloadEndFrames != null && !reloadEndFrames.isEmpty());
+            || (reloadEndFrames != null && !reloadEndFrames.isEmpty())
+            || (runStartFrames != null && !runStartFrames.isEmpty())
+            || (runFrames != null && !runFrames.isEmpty())
+            || (runEndFrames != null && !runEndFrames.isEmpty());
     }
 
     public Map<Integer, String> getFrameModels() {
@@ -527,6 +583,24 @@ public class WeaponAnimation {
             int idx = reloadEndFrames.indexOf(modelData);
             if (idx >= 0) {
                 return base + "_reload_end_" + (idx + 1);
+            }
+        }
+        if (runStartFrames != null) {
+            int idx = runStartFrames.indexOf(modelData);
+            if (idx >= 0) {
+                return base + "_run_start_" + (idx + 1);
+            }
+        }
+        if (runFrames != null) {
+            int idx = runFrames.indexOf(modelData);
+            if (idx >= 0) {
+                return base + "_run_" + (idx + 1);
+            }
+        }
+        if (runEndFrames != null) {
+            int idx = runEndFrames.indexOf(modelData);
+            if (idx >= 0) {
+                return base + "_run_end_" + (idx + 1);
             }
         }
         return base;

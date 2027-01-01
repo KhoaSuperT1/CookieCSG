@@ -6,5 +6,6 @@ public enum WeaponState {
     AIMING_ADS,
     FIRING,
     INSPECTING,
-    RELOADING
+    RELOADING,
+    SPRINTING
 }

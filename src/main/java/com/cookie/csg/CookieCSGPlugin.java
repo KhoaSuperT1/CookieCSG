@@ -3,6 +3,7 @@ package com.cookie.csg;
 import com.cookie.csg.command.CSGCommand;
 import com.cookie.csg.engine.AdsManager;
 import com.cookie.csg.engine.AnimationEngine;
+import com.cookie.csg.engine.BulletVisualManager;
 import com.cookie.csg.engine.MeleeEngine;
 import com.cookie.csg.engine.RaycastRecoilEngine;
 import com.cookie.csg.engine.ShaderSignal;
@@ -30,6 +31,7 @@ public class CookieCSGPlugin extends JavaPlugin {
     private RaycastRecoilEngine recoilEngine;
     private MeleeEngine meleeEngine;
     private AnimationEngine animationEngine;
+    private BulletVisualManager bulletVisualManager;
     private GuiManager guiManager;
     private boolean rightClickFireForGuns = true;
     private boolean holdToAds = false;
@@ -39,6 +41,9 @@ public class CookieCSGPlugin extends JavaPlugin {
     private boolean adsFovRampEnabled = true;
     private boolean shaderEnabled = true;
     private boolean defaultPlayerShaderEnabled = true;
+    private boolean bulletHolesEnabled = true;
+    private int maxBulletHolesPerClient = BulletVisualManager.DEFAULT_MAX_HOLES_PER_CLIENT;
+    private boolean bulletTracersEnabled = true;
     private volatile Map<UUID, Boolean> playerShaderPreferences = new ConcurrentHashMap<>();
 
     @Override
@@ -55,6 +60,7 @@ public class CookieCSGPlugin extends JavaPlugin {
         this.recoilEngine = new RaycastRecoilEngine(this);
         this.meleeEngine = new MeleeEngine(this);
         this.animationEngine = new AnimationEngine(this, this.adsManager);
+        this.bulletVisualManager = new BulletVisualManager(this);
         this.guiManager = new GuiManager(this);
 
         getServer().getPluginManager().registerEvents(new WeaponInteractionListener(this), this);
@@ -76,6 +82,9 @@ public class CookieCSGPlugin extends JavaPlugin {
         }
         if (this.animationEngine != null) {
             this.animationEngine.cleanupAll();
+        }
+        if (this.bulletVisualManager != null) {
+            this.bulletVisualManager.cleanupAll();
         }
         instance = null;
         getLogger().info("CookieCSG disabled.");
@@ -103,6 +112,34 @@ public class CookieCSGPlugin extends JavaPlugin {
 
     public AnimationEngine getAnimationEngine() {
         return animationEngine;
+    }
+
+    public BulletVisualManager getBulletVisualManager() {
+        return bulletVisualManager;
+    }
+
+    public boolean isBulletHolesEnabled() {
+        return bulletHolesEnabled;
+    }
+
+    public void setBulletHolesEnabled(boolean bulletHolesEnabled) {
+        this.bulletHolesEnabled = bulletHolesEnabled;
+    }
+
+    public int getMaxBulletHolesPerClient() {
+        return maxBulletHolesPerClient;
+    }
+
+    public void setMaxBulletHolesPerClient(int maxBulletHolesPerClient) {
+        this.maxBulletHolesPerClient = Math.max(1, maxBulletHolesPerClient);
+    }
+
+    public boolean isBulletTracersEnabled() {
+        return bulletTracersEnabled;
+    }
+
+    public void setBulletTracersEnabled(boolean bulletTracersEnabled) {
+        this.bulletTracersEnabled = bulletTracersEnabled;
     }
 
     public GuiManager getGuiManager() {
@@ -255,6 +292,9 @@ public class CookieCSGPlugin extends JavaPlugin {
         this.adsFovRampEnabled = getConfig().getBoolean("smoothness.ads-fov-ramp", true);
         this.shaderEnabled = getConfig().getBoolean("shader.enabled", true);
         this.defaultPlayerShaderEnabled = getConfig().getBoolean("shader.default-player-enabled", true);
+        this.bulletHolesEnabled = getConfig().getBoolean("visuals.bullet-holes.enabled", true);
+        this.maxBulletHolesPerClient = Math.max(1, getConfig().getInt("visuals.bullet-holes.max-per-client", BulletVisualManager.DEFAULT_MAX_HOLES_PER_CLIENT));
+        this.bulletTracersEnabled = getConfig().getBoolean("visuals.bullet-tracers.enabled", true);
     }
 
     public boolean isApplyingWeaponDamage(UUID playerId) {

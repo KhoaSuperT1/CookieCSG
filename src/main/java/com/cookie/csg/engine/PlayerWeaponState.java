@@ -50,6 +50,9 @@ public class PlayerWeaponState {
     private BukkitTask adsRampTask;
     private long adsRampToken;
     private final List<BukkitTask> recoilTasks;
+    private final List<BukkitTask> recoilRecoveryTasks;
+    private float recoilAccumPitch;
+    private float recoilAccumYaw;
 
     public PlayerWeaponState(UUID playerUuid) {
         this.playerUuid = playerUuid;
@@ -86,6 +89,9 @@ public class PlayerWeaponState {
         this.adsRampTask = null;
         this.adsRampToken = 0L;
         this.recoilTasks = new ArrayList<>();
+        this.recoilRecoveryTasks = new ArrayList<>();
+        this.recoilAccumPitch = 0.0f;
+        this.recoilAccumYaw = 0.0f;
     }
 
     public UUID getPlayerUuid() {
@@ -276,6 +282,49 @@ public class PlayerWeaponState {
             }
         }
         this.recoilTasks.clear();
+        cancelRecoilRecovery();
+    }
+
+    public void addRecoilRecoveryTask(BukkitTask task) {
+        if (task == null) {
+            return;
+        }
+        this.recoilRecoveryTasks.removeIf(t -> t == null || t.isCancelled());
+        this.recoilRecoveryTasks.add(task);
+    }
+
+    public void cancelRecoilRecovery() {
+        for (BukkitTask task : this.recoilRecoveryTasks) {
+            if (task != null && !task.isCancelled()) {
+                task.cancel();
+            }
+        }
+        this.recoilRecoveryTasks.clear();
+    }
+
+    public void resetRecoilAccum() {
+        this.recoilAccumPitch = 0.0f;
+        this.recoilAccumYaw = 0.0f;
+    }
+
+    public float getRecoilAccumPitch() {
+        return recoilAccumPitch;
+    }
+
+    public float getRecoilAccumYaw() {
+        return recoilAccumYaw;
+    }
+
+    public void addRecoilAccum(float deltaYaw, float deltaPitch) {
+        this.recoilAccumYaw += deltaYaw;
+        this.recoilAccumPitch += deltaPitch;
+    }
+
+    public void resetSprayState() {
+        this.consecutiveShots = 0;
+        this.lastShotForSpreadMs = 0L;
+        this.recoilAccumPitch = 0.0f;
+        this.recoilAccumYaw = 0.0f;
     }
 
     public boolean isAiming() {
@@ -412,11 +461,6 @@ public class PlayerWeaponState {
         this.lastShotForSpreadMs = lastShotForSpreadMs;
     }
 
-    public void resetSprayState() {
-        this.consecutiveShots = 0;
-        this.lastShotForSpreadMs = 0L;
-    }
-
     public void clearBurstLock() {
         this.burstLockUntilMs = 0L;
     }
@@ -539,7 +583,8 @@ public class PlayerWeaponState {
         if (currentState == WeaponState.INSPECTING
                 || currentState == WeaponState.DRAWING
                 || currentState == WeaponState.RELOADING
-                || currentState == WeaponState.FIRING) {
+                || currentState == WeaponState.FIRING
+                || currentState == WeaponState.SPRINTING) {
             currentState = isAiming ? WeaponState.AIMING_ADS : WeaponState.IDLE;
         }
     }

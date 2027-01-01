@@ -148,6 +148,24 @@ public class AnimationEngine {
         }
     }
 
+    public void primeHolsteredSlot(Player player, int slot, ItemStack item, WeaponDefinition weapon) {
+        if (item == null || item.getType() == Material.AIR || weapon == null || weapon.isDefaultMode() || weapon.getAnimation() == null) {
+            return;
+        }
+        int firstDeploy = weapon.getAnimation().getFirstDeployModelData();
+        if (firstDeploy <= 0) {
+            return;
+        }
+        setItemCustomModelData(item, weapon, firstDeploy);
+        if (player != null && slot >= 0 && slot <= 8 && plugin != null && plugin.isPacketVisualsEnabled() && plugin.getWeaponManager() != null) {
+            int[] deployColors = resolveShaderColors(player, weapon, ShaderSignal.Mode.DEPLOY, 1.0);
+            ItemStack copy = plugin.getWeaponManager().buildVisualFrameCopy(item, weapon, firstDeploy, deployColors);
+            if (copy != null) {
+                VersionCompat.sendSlotVisualPacket(player, slot, copy);
+            }
+        }
+    }
+
     public void primeUnselectedHotbarWeapons(Player player, int activeSlot) {
         if (player == null || player.getInventory() == null || plugin == null || plugin.getWeaponManager() == null) {
             return;
@@ -162,7 +180,7 @@ public class AnimationEngine {
             }
             WeaponDefinition w = plugin.getWeaponManager().getWeapon(slotItem);
             if (w != null && !w.isDefaultMode() && w.getAnimation() != null) {
-                primeHolsteredModel(slotItem, w);
+                primeHolsteredSlot(player, slot, slotItem, w);
             }
         }
     }
@@ -249,7 +267,11 @@ public class AnimationEngine {
                     }
                     if (tick >= deployTicks) {
                         state.interrupt();
-                        restoreCurrentBaseModel(player, weapon);
+                        if (player.isSprinting() && !state.isAiming() && weapon.getAnimation().hasRunAnimation()) {
+                            startSprint(player, weapon);
+                        } else {
+                            restoreCurrentBaseModel(player, weapon);
+                        }
                         return;
                     }
                     int frameIdx;
@@ -286,7 +308,11 @@ public class AnimationEngine {
                     return;
                 }
                 state.setCurrentState(state.isAiming() ? WeaponState.AIMING_ADS : WeaponState.IDLE);
-                restoreCurrentBaseModel(player, weapon);
+                if (player.isSprinting() && !state.isAiming() && weapon.getAnimation().hasRunAnimation()) {
+                    startSprint(player, weapon);
+                } else {
+                    restoreCurrentBaseModel(player, weapon);
+                }
             }, deployTicks);
 
             state.setActiveTask(task);
@@ -367,6 +393,124 @@ public class AnimationEngine {
             }
         }, rate, rate);
 
+        state.setActiveTask(task);
+    }
+
+    public void startSprint(Player player, WeaponDefinition weapon) {
+        if (player == null || weapon == null || weapon.isDefaultMode() || weapon.getAnimation() == null) {
+            return;
+        }
+        PlayerWeaponState state = getOrCreateState(player.getUniqueId());
+        if (state.getCurrentState() != WeaponState.IDLE || state.isAiming()) {
+            return;
+        }
+        WeaponAnimation anim = weapon.getAnimation();
+        boolean hasFrames = anim.hasRunAnimation();
+        boolean shaderActive = plugin != null && plugin.isShaderEnabledFor(player);
+        if (!hasFrames && !shaderActive) {
+            return;
+        }
+        state.interrupt();
+        final long token = state.getActionToken();
+        state.setCurrentState(WeaponState.SPRINTING);
+        int[] sprintColors = resolveShaderColors(player, weapon, ShaderSignal.Mode.SPRINT, 1.0);
+        if (!hasFrames) {
+            int idleModel = anim.getIdleModelData();
+            if (idleModel > 0) {
+                sendVisualFrame(player, weapon, idleModel, sprintColors);
+            }
+            return;
+        }
+        List<Integer> startFrames = anim.getRunStartFrames();
+        List<Integer> loopFrames = anim.getRunFrames();
+        int rate = Math.max(1, anim.getRunTickRate());
+        if (startFrames != null && !startFrames.isEmpty()) {
+            int first = startFrames.get(0);
+            if (first > 0) {
+                sendVisualFrame(player, weapon, first, sprintColors);
+            }
+        } else if (loopFrames != null && !loopFrames.isEmpty()) {
+            int first = loopFrames.get(0);
+            if (first > 0) {
+                sendVisualFrame(player, weapon, first, sprintColors);
+            }
+        }
+        final int startLen = startFrames != null ? startFrames.size() : 0;
+        final int loopLen = loopFrames != null ? loopFrames.size() : 0;
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            private int idx = 1;
+
+            @Override
+            public void run() {
+                if (!player.isOnline() || state.getActionToken() != token || state.getCurrentState() != WeaponState.SPRINTING) {
+                    return;
+                }
+                if (!player.isSprinting() || state.isAiming()) {
+                    stopSprint(player, weapon);
+                    return;
+                }
+                int model = 0;
+                if (idx < startLen) {
+                    model = startFrames.get(idx);
+                    idx++;
+                } else if (loopLen > 0) {
+                    int loopIdx = (idx - startLen) % loopLen;
+                    model = loopFrames.get(loopIdx);
+                    idx++;
+                } else {
+                    return;
+                }
+                if (model > 0) {
+                    int[] frameColors = (sprintColors != null && plugin != null && plugin.isShaderEnabledFor(player)) ? sprintColors : null;
+                    sendVisualFrame(player, weapon, model, frameColors);
+                }
+            }
+        }, rate, rate);
+        state.setActiveTask(task);
+    }
+
+    public void stopSprint(Player player, WeaponDefinition weapon) {
+        if (player == null || weapon == null) {
+            return;
+        }
+        PlayerWeaponState state = getState(player.getUniqueId());
+        if (state == null || state.getCurrentState() != WeaponState.SPRINTING) {
+            return;
+        }
+        WeaponAnimation anim = weapon.getAnimation();
+        List<Integer> endFrames = (anim != null && !weapon.isDefaultMode()) ? anim.getRunEndFrames() : List.of();
+        state.interrupt();
+        if (endFrames == null || endFrames.isEmpty()) {
+            restoreCurrentBaseModel(player, weapon);
+            return;
+        }
+        final long token = state.getActionToken();
+        state.setCurrentState(WeaponState.IDLE);
+        int rate = Math.max(1, anim.getRunTickRate());
+        int first = endFrames.get(0);
+        if (first > 0) {
+            sendVisualFrame(player, weapon, first, resolveShaderColors(player, weapon, ShaderSignal.Mode.IDLE, 1.0));
+        }
+        BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin, new Runnable() {
+            private int idx = 1;
+
+            @Override
+            public void run() {
+                if (!player.isOnline() || state.getActionToken() != token || state.getCurrentState() != WeaponState.IDLE || state.isAiming()) {
+                    return;
+                }
+                if (idx < endFrames.size()) {
+                    int model = endFrames.get(idx);
+                    if (model > 0) {
+                        sendVisualFrame(player, weapon, model, resolveShaderColors(player, weapon, ShaderSignal.Mode.IDLE, 1.0));
+                    }
+                    idx++;
+                } else {
+                    state.interrupt();
+                    restoreCurrentBaseModel(player, weapon);
+                }
+            }
+        }, rate, rate);
         state.setActiveTask(task);
     }
 

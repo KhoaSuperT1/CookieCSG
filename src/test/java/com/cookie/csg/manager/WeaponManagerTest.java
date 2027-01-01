@@ -202,67 +202,83 @@ public class WeaponManagerTest {
             Set<Integer> used = usedByMaterial.computeIfAbsent(def.getMaterial(), k -> new HashSet<>());
             Set<Integer> weaponUnique = new HashSet<>();
             var anim = def.getAnimation();
-            assertUniqueModel(weaponUnique, anim.getIdleModelData(), entry.getKey());
+            boolean allowShared = anim.isSingleItemModel();
+            recordWeaponModel(weaponUnique, anim.getIdleModelData(), entry.getKey(), allowShared);
             if (anim.getDeployFrames() != null && !anim.getDeployFrames().isEmpty()) {
                 for (int frame : anim.getDeployFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             } else {
-                assertUniqueModel(weaponUnique, anim.getDeployModelData(), entry.getKey());
+                recordWeaponModel(weaponUnique, anim.getDeployModelData(), entry.getKey(), allowShared);
             }
             if (anim.getAdsInFrames() != null && !anim.getAdsInFrames().isEmpty()) {
                 for (int frame : anim.getAdsInFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (!def.getType().isMelee() || anim.getAdsInFrames() == null || anim.getAdsInFrames().isEmpty()) {
-                assertUniqueModel(weaponUnique, anim.getAdsModelData(), entry.getKey());
+                recordWeaponModel(weaponUnique, anim.getAdsModelData(), entry.getKey(), allowShared);
             }
             if (anim.getAdsFireFrames() != null && !anim.getAdsFireFrames().isEmpty()) {
                 for (int frame : anim.getAdsFireFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             } else {
-                assertUniqueModel(weaponUnique, anim.getAdsFireModelData(), entry.getKey());
+                recordWeaponModel(weaponUnique, anim.getAdsFireModelData(), entry.getKey(), allowShared);
             }
             if (anim.getAdsOutFrames() != null) {
                 for (int frame : anim.getAdsOutFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getFireFrames() != null) {
                 for (int frame : anim.getFireFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getInspectFrames() != null) {
                 for (int frame : anim.getInspectFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getReloadFrames() != null) {
                 for (int frame : anim.getReloadFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getReloadTacticalFrames() != null) {
                 for (int frame : anim.getReloadTacticalFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getReloadIntroFrames() != null) {
                 for (int frame : anim.getReloadIntroFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getReloadLoopFrames() != null) {
                 for (int frame : anim.getReloadLoopFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             if (anim.getReloadEndFrames() != null) {
                 for (int frame : anim.getReloadEndFrames()) {
-                    assertUniqueModel(weaponUnique, frame, entry.getKey());
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
+                }
+            }
+            if (anim.getRunStartFrames() != null) {
+                for (int frame : anim.getRunStartFrames()) {
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
+                }
+            }
+            if (anim.getRunFrames() != null) {
+                for (int frame : anim.getRunFrames()) {
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
+                }
+            }
+            if (anim.getRunEndFrames() != null) {
+                for (int frame : anim.getRunEndFrames()) {
+                    recordWeaponModel(weaponUnique, frame, entry.getKey(), allowShared);
                 }
             }
             for (int cmd : weaponUnique) {
@@ -398,7 +414,7 @@ public class WeaponManagerTest {
     }
 
     @Test
-    public void testAllThreeDeploymentPacksLoadCleanly() {
+    public void testAllThreeDeploymentPacksLoadCleanly() throws IOException {
         File doneRoot = new File("CookieCSG_DONE");
         Assumptions.assumeTrue(doneRoot.isDirectory(), "CookieCSG_DONE deployment packs not present");
         Map<String, Integer> expectedCounts = Map.of(
@@ -457,6 +473,16 @@ public class WeaponManagerTest {
                 allCmds.addAll(anim.getReloadIntroFrames());
                 allCmds.addAll(anim.getReloadLoopFrames());
                 allCmds.addAll(anim.getReloadEndFrames());
+                allCmds.addAll(anim.getRunStartFrames());
+                allCmds.addAll(anim.getRunFrames());
+                allCmds.addAll(anim.getRunEndFrames());
+
+                String singleItemJson = null;
+                if (anim.isSingleItemModel()) {
+                    File singleFile = new File(itemsDir, def.getId().toLowerCase() + ".json");
+                    assertTrue(singleFile.isFile(), "Missing single-item-model json " + singleFile.getPath());
+                    singleItemJson = Files.readString(singleFile.toPath());
+                }
 
                 for (int cmd : allCmds) {
                     if (cmd <= 0) {
@@ -465,9 +491,18 @@ public class WeaponManagerTest {
                     String owner = packName + ":" + def.getId();
                     String prev = matCmds.putIfAbsent(cmd, owner);
                     assertTrue(prev == null || prev.equals(owner), "Global CMD collision " + cmd + " between " + prev + " and " + owner);
-                    String modelKey = anim.resolveModelKey(def.getId(), def.getType(), cmd);
-                    File itemFile = new File(itemsDir, modelKey + ".json");
-                    assertTrue(itemFile.isFile(), "Missing ItemsAdder item json " + itemFile.getPath() + " for cmd " + cmd);
+                    if (anim.isSingleItemModel()) {
+                        if (cmd != anim.getIdleModelData()) {
+                            assertTrue(
+                                singleItemJson.contains("\"threshold\":" + cmd) || singleItemJson.contains("\"threshold\": " + cmd),
+                                "Missing CMD threshold " + cmd + " in " + packName + "/" + def.getId() + ".json"
+                            );
+                        }
+                    } else {
+                        String modelKey = anim.resolveModelKey(def.getId(), def.getType(), cmd);
+                        File itemFile = new File(itemsDir, modelKey + ".json");
+                        assertTrue(itemFile.isFile(), "Missing ItemsAdder item json " + itemFile.getPath() + " for cmd " + cmd);
+                    }
                 }
             }
         }
@@ -663,6 +698,16 @@ public class WeaponManagerTest {
         out.addAll(anim.getReloadIntroFrames());
         out.addAll(anim.getReloadLoopFrames());
         out.addAll(anim.getReloadEndFrames());
+    }
+
+    private void recordWeaponModel(Set<Integer> used, int modelData, String weaponId, boolean allowShared) {
+        if (modelData > 0) {
+            if (allowShared) {
+                used.add(modelData);
+            } else {
+                assertTrue(used.add(modelData), "Duplicate model data " + modelData + " in " + weaponId);
+            }
+        }
     }
 
     private void assertUniqueModel(Set<Integer> used, int modelData, String weaponId) {

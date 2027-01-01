@@ -10,7 +10,8 @@ public final class ShaderSignal {
         FIRE(0xE1),
         ADS_IN(0xE2),
         ADS_OUT(0xE3),
-        DEPLOY(0xE4);
+        DEPLOY(0xE4),
+        SPRINT(0xE5);
 
         private final int code;
 
