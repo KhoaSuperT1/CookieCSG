@@ -1,6 +1,6 @@
 # CookieCSG — CodeGraph & Architecture Reference
 
-> **Version:** `1.4` | **Snapshot Date:** `2026-12`  
+> **Version:** `1.6` | **Snapshot Date:** `2026-12`  
 > **Platform:** Paper API `1.21.4-R0.1-SNAPSHOT` (Runtime: Paper `1.21.4–26.4`) | **Language:** Java `21` | **Test Framework:** JUnit Jupiter `5.11.4`  
 > **Scope:** Original Paper tactical weapon, animation, recoil, ADS, melee combat, visual FX, sprint lifecycle, shader signaling, and in-game GUI editor codebase (`com.cookie.csg`).
 

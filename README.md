@@ -1,12 +1,12 @@
 # CookieCSG
 
-[![Version 1.4](https://img.shields.io/badge/Version-1.4-0E8A16.svg)](pom.xml)
+[![Version 1.6](https://img.shields.io/badge/Version-1.6-0E8A16.svg)](pom.xml)
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg)](https://adoptium.net/)
 [![Paper 1.21.4-26.4](https://img.shields.io/badge/Paper-1.21.4--26.4-blue.svg)](https://papermc.io/)
 [![Maven Build](https://img.shields.io/badge/Build-Maven%203.9%2B-C71A36.svg)](pom.xml)
 [![JUnit 5](https://img.shields.io/badge/Tests-JUnit%205%20%7C%20103%20Tests-25A162.svg)](src/test/java/com/cookie/csg/)
 
-**CookieCSG** (`CookieCSG-1.4.jar`) is a Paper `1.21.4–26.4` Java tactical weapon plugin supporting both **lightweight vanilla no-model gameplay (`mode: default`)** and a **premium 20 TPS 3D frame-animation engine (`mode: model`)**, complete with reflection-based cross-version compatibility (`VersionCompat`), toggleable Core Shader RGB signaling with instant fallback (`/csg shader`), packet-smoothed visuals/recoil/ADS FOV ramping, 3D bullet tracers & per-client capped wall bullet holes (`BulletVisualManager`), sprint animations, first-shot accuracy & deterministic spray patterns, synced multi-cue audio, bundled Vanilla LOD starter weapons (`p1911` & `bayonet`), and an in-game chest GUI editor.
+**CookieCSG** (`CookieCSG-1.6.jar`) is a Paper `1.21.4–26.4` Java tactical weapon plugin supporting both **lightweight vanilla no-model gameplay (`mode: default`)** and a **premium 20 TPS 3D frame-animation engine (`mode: model`)**, complete with reflection-based cross-version compatibility (`VersionCompat`), toggleable Core Shader RGB signaling with instant fallback (`/csg shader`), packet-smoothed visuals/recoil/ADS FOV ramping, 3D bullet tracers & per-client capped wall bullet holes (`BulletVisualManager`), sprint animations, first-shot accuracy & deterministic spray patterns, synced multi-cue audio, bundled Vanilla LOD starter weapons (`p1911` & `bayonet`), and an in-game chest GUI editor.
 
 ---
 
@@ -20,7 +20,7 @@
 - **Combat Visual FX (`BulletVisualManager`):** 3D `ItemDisplay` bullet tracers (`visuals.bullet-tracers.enabled`) with automatic long-range particle fallback (`MAX_TRACER_RANGE = 160.0`), and persistent wall bullet holes (`visuals.bullet-holes.enabled`) with per-client FIFO eviction cap (`max-per-client: 28`, server cap `512`, `48`-block view range) and automatic cleanup on quit or world change.
 - **Sprint Animation Lifecycle (`WeaponState.SPRINTING` & `ShaderSignal.Mode.SPRINT = 0xE5`):** Full `run-start-frames` / `run-frames` / `run-end-frames` + `run-tick-rate` sprint animations via `PlayerToggleSprintEvent`, seamless post-deploy sprint entry, and instant combat interrupt on fire or ADS.
 - **Core Shader Toggle & Vanilla Fallback (`ShaderSignal`):** Encodes weapon state (`IDLE`, `FIRE`, `ADS_IN`, `ADS_OUT`, `DEPLOY`, `SPRINT`), `floorMod(gameTime, 256)`, and strength into RGB `custom_model_data` tint color on **MC `1.21.4–26.2`**. Players can toggle shaders instantly with `/csg shader <on|off|status>` for Iris/OptiFine/vanilla fallback, and servers on **MC `26.3+`** auto-disable shader signaling to safe vanilla passthrough.
-- **Bundled Vanilla LOD Starter Pack (`Default/`):** CookieCSG `1.4` ships with two ready-to-use, arm-free Vanilla LOD starter weapons — **Colt M1911 (`p1911`)** (`PISTOL`, `22` LOD cubes, `220` frames, `128x128` texture, 2D hotbar icon) and **Bayonet (`bayonet`)** (`KNIFE`, `20` LOD cubes, `211` frames, `64x64` texture, 2D hotbar icon). Both configs load automatically into `plugins/CookieCSG/weapons/` on first boot, and their ItemsAdder pack assets auto-extract into `plugins/CookieCSG/default-pack/` (and `plugins/ItemsAdder/contents/cookie_csg/` if ItemsAdder is installed). Both are also included cleanly in this repository under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder).
+- **Bundled Vanilla LOD Starter Pack (`Default/`):** CookieCSG `1.6` ships with two ready-to-use, arm-free Vanilla LOD starter weapons — **Colt M1911 (`p1911`)** (`PISTOL`, `22` LOD cubes, `220` frames, `128x128` texture, 2D hotbar icon) and **Bayonet (`bayonet`)** (`KNIFE`, `20` LOD cubes, `211` frames, `64x64` texture, 2D hotbar icon). Both configs load automatically into `plugins/CookieCSG/weapons/` on first boot, and their ItemsAdder pack assets auto-extract into `plugins/CookieCSG/default-pack/` (and `plugins/ItemsAdder/contents/cookie_csg/` if ItemsAdder is installed). Both are also included cleanly in this repository under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder).
 - **Ballistics, First-Shot Accuracy & Spray Pattern (`RaycastRecoilEngine`):** Orthonormal perpendicular cone spread (`buildOrthonormalBasis` + `sampleConeDirection`), first-shot accuracy (pinpoint ADS first shot for rifles/pistols/snipers plus crouch bonus), deterministic horizontal/vertical spray pattern table (`computeSprayPatternOffset`), split kick (`{0.62, 0.28, 0.10}`) and cancellable multi-tick recovery (`{0.35, 0.30, 0.20, 0.15}`, `55%` recovery ratio) cancelled cleanly during sustained auto fire, multi-pellet shotgun patterns, height-based headshot detection, and relative camera recoil packets (`ClientboundPlayerPositionPacket` with `Player.setRotation` fallback).
 - **Controls & Zero-Flash Deploy (`WeaponInteractionListener` & `AnimationEngine`):** Default controls use `right-click-fire: true` and `hold-to-ads: false` with right-click full-auto fire, semi-auto burst scheduling, toggle ADS hold-repeat latch, and holstered hotbar slot priming (`primeHolsteredSlot` / `primeUnselectedHotbarWeapons`) for zero-flash deploy.
 - **Synced Multi-Cue Audio (`WeaponAudio.SoundCue`):** Tick-timed multi-sound cue lists (`deploy-sounds`, `inspect-sounds`, `reload-sounds`, `reload-tactical-sounds` using `tick:sound[:volume[:pitch]]`) plus `reload-clip-out-tick`, pre-configured on bundled `p1911` and `bayonet`.
@@ -33,9 +33,9 @@
 
 ## Weapon Animation Showcase
 
-### Included Default Vanilla LOD Models (Bundled in `CookieCSG-1.4.jar`)
+### Included Default Vanilla LOD Models (Bundled in `CookieCSG-1.6.jar`)
 
-> **Included in Plugin:** Both **Colt M1911 (`p1911`)** and **Bayonet (`bayonet`)** below (arm-free Vanilla LOD 3D models, animations, sounds, 2D hotbar icons, and YAML configs under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder)) are **bundled directly inside `CookieCSG-1.4.jar`** and auto-extracted on first boot.
+> **Included in Plugin:** Both **Colt M1911 (`p1911`)** and **Bayonet (`bayonet`)** below (arm-free Vanilla LOD 3D models, animations, sounds, 2D hotbar icons, and YAML configs under [Default/CookieCSG](Default/CookieCSG) and [Default/ItemsAdder](Default/ItemsAdder)) are **bundled directly inside `CookieCSG-1.6.jar`** and auto-extracted on first boot.
 
 | Weapon | Mode | Category | Included Clips & Assets | Preview |
 | :--- | :---: | :---: | :--- | :---: |
@@ -44,10 +44,10 @@
 
 ### Optional Add-On 3D Weapon Packs (Not Bundled in Plugin JAR)
 
-> **Optional Add-On Packs:** The high-detail showcase weapons below are **external add-on 3D packs** and are **not** bundled inside `CookieCSG-1.4.jar`.
-> Updated **v1.4** GIFs (480×270 SSAA 2x, 20 FPS, authentic 1:1 durations including Sprint) are live in the per-pack galleries: [Pack 1 GIFs (18 weapons)](gif/gif-pack1.md) · [Pack 2 GIFs (16 weapons)](gif/gif-pack2.md) · [Pack 3 GIFs (16 weapons)](gif/gif-pack3.md)
+> **Optional Add-On Packs:** The high-detail showcase weapons below are **external add-on 3D packs** and are **not** bundled inside `CookieCSG-1.6.jar`.
+> Updated **v1.6** GIFs (480×270 SSAA 2x, 20 FPS, authentic 1:1 durations including Sprint) are live in the per-pack galleries: [Pack 1 GIFs (18 weapons)](gif/gif-pack1.md) · [Pack 2 GIFs (16 weapons)](gif/gif-pack2.md) · [Pack 3 GIFs (16 weapons)](gif/gif-pack3.md)
 
-| Weapon | Pack | Category | Highlighted Animation Clips (v1.4) | Preview |
+| Weapon | Pack | Category | Highlighted Animation Clips (v1.6) | Preview |
 | :--- | :---: | :---: | :--- | :---: |
 | **AK-47** | Pack 1 | `RIFLE` | Deploy, Sprint, Fire, ADS, Reload, Inspect | ![AK-47](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/3014929765e599ef070c74f9511d045eb1726bab/docs/media/v1.4/pack1/ak47.gif) |
 | **AWP** | Pack 1 | `SNIPER` | Deploy, Sprint, Fire, Bolt-Action, Reload, Inspect | ![AWP](https://raw.githubusercontent.com/KhoaSuperT1/CookieCSG/3014929765e599ef070c74f9511d045eb1726bab/docs/media/v1.4/pack1/awp.gif) |
@@ -341,7 +341,7 @@ audio:
 
 ## Bundled Default Vanilla LOD Pack (`Default/`)
 
-`CookieCSG-1.4.jar` ships with a ready-to-play Vanilla LOD pack (no arm/hand 3D models, low-poly LOD cube reduction, and 2D hotbar icons):
+`CookieCSG-1.6.jar` ships with a ready-to-play Vanilla LOD pack (no arm/hand 3D models, low-poly LOD cube reduction, and 2D hotbar icons):
 
 | Weapon | ID | Mode | Type | Material | LOD Cubes | Frames | Folder |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -362,7 +362,7 @@ Requires **Java 21** and **Maven 3.9+**:
 mvn package
 ```
 
-This runs the standalone-compatible test suite and produces `target/CookieCSG-1.4.jar` ready for deployment on Paper `1.21.4–26.4` servers.
+This runs the standalone-compatible test suite and produces `target/CookieCSG-1.6.jar` ready for deployment on Paper `1.21.4–26.4` servers.
 
 ### Running Tests
 
